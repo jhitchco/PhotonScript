@@ -1371,6 +1371,11 @@ class PhotonScriptConfig(BaseSettings):
     # 0.9 more than 3 sigma from the model is a counter shift and the table
     # re-anchors on it. Empty = no shift detection.
     focus_counter_epoch: str = "2026-10-12T20:20:00"
+    # Focus model: fit only the RC16 AFs of the last N nights (0 = all).
+    # 2026-11-28 held-out test: a raw 14-night window predicted the next
+    # night's first AF to 49 steps (mean abs) against 193 for the full
+    # history with counter-shift re-anchoring.
+    focus_model_window_nights: int = 0
     # Focus table: RC16 EAF temperatures known to be a frozen reading (C,
     # comma-separated). At such a reading, or when the focuser temperature
     # has not changed for 60 min while the NINA weather ambient moved > 1 C,

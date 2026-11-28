@@ -676,9 +676,9 @@ def _ingest_locked(config, rdir: str) -> dict:
             n_amb = attach_ambient(pts, amb)
             if added[rig] or moved or n_amb:
                 _write_json(_points_path(config, rig), pts)
-            fpts = pts if rig == "piggyback" else counter_frame(
-                fit_temps(pts, config), _counter_epoch(config),
-                _ref_filter(config))["points"]
+            fpts = pts if rig == "piggyback" else window_points(
+                counter_frame(fit_temps(pts, config), _counter_epoch(config),
+                              _ref_filter(config))["points"], config)
             _write_json(_model_path(config, rig),
                         fit(fpts, ref_filter=(OSC_FILTER if rig == "piggyback"
                                               else _ref_filter(config))))
@@ -1012,9 +1012,33 @@ def _rc16_raw_points(config) -> list[dict]:
 def _rc16_points(config) -> list[dict]:
     """The stored RC16 AF points in the CURRENT focuser counter frame
     (counter_frame: identical to the stored points until a counter shift is
-    detected after focus_counter_epoch)."""
-    return counter_frame(_rc16_raw_points(config), _counter_epoch(config),
-                         _ref_filter(config))["points"]
+    detected after focus_counter_epoch), limited to the last
+    focus_model_window_nights nights (window_points)."""
+    return window_points(counter_frame(_rc16_raw_points(config),
+                                       _counter_epoch(config),
+                                       _ref_filter(config))["points"],
+                         config)
+
+
+def window_points(pts: list[dict], config) -> list[dict]:
+    """The points of the last focus_model_window_nights nights (night =
+    local time minus 12 h), counted back from the newest point's night;
+    all of them when the setting is 0 or unset. Points with no time go."""
+    try:
+        n = int(getattr(config, "focus_model_window_nights", 0) or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if n <= 0:
+        return pts
+    nights = {}
+    for p in pts or []:
+        t = _when(p)
+        if t is not None:
+            nights[id(p)] = (t - timedelta(hours=12)).date()
+    if not nights:
+        return []
+    first = max(nights.values()) - timedelta(days=n - 1)
+    return [p for p in pts if id(p) in nights and nights[id(p)] >= first]
 
 
 def drive_mode(config) -> str:
