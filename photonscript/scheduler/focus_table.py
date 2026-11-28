@@ -367,6 +367,7 @@ def _build(config, temp, temp_basis, pts) -> dict:
         "cfz_steps": (round(cfz) if cfz else None), "cfz_source": cfz_src,
         "trusted": tr["trusted"], "trust_reasons": tr["reasons"],
         "sigma_limit": tr["sigma_limit"],
+        "heldout": tr.get("heldout"), "sigma_basis": tr.get("sigma_basis"),
         "drive_mode": fm.drive_mode(config),
         "move_temp_step_c": step_c,
         "verify_af_min": tr["verify_af_min"],

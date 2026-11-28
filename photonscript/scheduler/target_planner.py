@@ -195,6 +195,26 @@ def feeds_nb_blend(proj) -> bool:
                     for e in proj.exposure_plans))
 
 
+def order_narrowband(exposures: list, order: str) -> list:
+    """The exposures with the narrowband ones re-ordered by `order` (a
+    comma list such as "SII,OIII,Ha"; filters not named keep their plan
+    order after the named ones). Broadband exposures keep their places; an
+    empty order returns the list unchanged. 2026-11-28 (Jeremy): SII first
+    on Pacman / Soul, the faintest line while the target is highest."""
+    names = [n.strip() for n in str(order or "").split(",") if n.strip()]
+    if not names:
+        return exposures
+    rank = {n.lower(): i for i, n in enumerate(names)}
+    idx = [i for i, e in enumerate(exposures)
+           if e.filter_type.value in _NB_FILTERS]
+    nb = sorted((exposures[i] for i in idx),
+                key=lambda e: rank.get(e.filter_type.value.lower(), len(rank)))
+    out = list(exposures)
+    for i, e in zip(idx, nb):
+        out[i] = e
+    return out
+
+
 def ha_first_seconds(proj, config) -> float:
     """RC16 Ha seconds this goal should hold before OIII / SII share a night
     by the mix; 0 = off (the default). The goal's ha_first_h wins (0 = off,
@@ -1364,6 +1384,8 @@ def plan_night_sequence(
                     "reason": NB_UNGUIDED_REASON})
                 logger.info("Not scheduling %s RC16 %s tonight: %s", proj.target.name,
                             "/".join(e.filter_type.value for e in nb), NB_UNGUIDED_REASON)
+        remaining_exposures = order_narrowband(
+            remaining_exposures, getattr(config, "plan_nb_filter_order", ""))
         if not remaining_exposures:
             # PS-134: the Piggy-600 drives and still owes time
             hold = piggy_hold_exposure(proj, nb_ok=not nb_off)

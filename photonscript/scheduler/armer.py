@@ -186,7 +186,7 @@ FOCUS_CAL_FIELDS = (("NGC 7789", 23.957, 56.72), ("M52", 23.405, 61.59),
                     ("M35", 6.151, 24.33), ("M67", 8.856, 11.81),
                     ("M11", 18.851, -6.27))
 FOCUS_CAL_FILTERS = ("L", "Ha", "L", "OIII", "L", "SII", "L")
-FOCUS_CAL_MAX_AFS = 10   # cap on AF runs in one calibration (Jeremy 2026-11-27)
+FOCUS_CAL_MAX_AFS = 18   # cap on AF runs in one calibration (Jeremy 2026-11-27: 10; 2026-11-28: 18, "get focusing done first")
 _FOCUS_CAL_NAMES = {"l": "L", "lum": "L", "luminance": "L", "ha": "Ha",
                     "h": "Ha", "oiii": "OIII", "o": "OIII", "sii": "SII",
                     "s": "SII", "r": "R", "g": "G", "b": "B"}

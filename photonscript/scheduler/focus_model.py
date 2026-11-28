@@ -1199,6 +1199,70 @@ def drive_filters(model: dict, min_n: int = 5) -> list[str]:
                   if row.get("n", 0) >= min_n)
 
 
+_HO_MIN_TRAIN_NIGHTS = 5    # nights before a test night (heldout_error)
+_HO_MAX_TEST_NIGHTS = 10
+_HO_MIN_TEST_NIGHTS = 3
+_HO_CACHE: dict = {}
+
+
+def heldout_error(pts: list[dict], ref_filter: str = "L",
+                  min_r2: float = SHIFT_MIN_R2) -> dict | None:
+    """Out-of-sample error of the fit on the reference filter: each of the
+    last _HO_MAX_TEST_NIGHTS nights (night = local time minus 12 h) that
+    has >= _HO_MIN_TRAIN_NIGHTS earlier nights is predicted by fit() on the
+    points of the earlier nights only. {sigma (robust, all residuals), n,
+    nights, first_af_mean_abs, first_af_median, median} or None with fewer
+    than _HO_MIN_TEST_NIGHTS test nights. AFs with R^2 under min_r2 are not
+    scored (they still train)."""
+    rows = []
+    for p in pts or []:
+        t = _when(p)
+        if (t is None or not p.get("filter") or _num(p.get("position")) is None
+                or _num(p.get("temp")) is None):
+            continue
+        rows.append(((t - timedelta(hours=12)).date(), t, p))
+    if not rows:
+        return None
+    key = (ref_filter, len(rows), max(r[1] for r in rows).isoformat(),
+           sum(float(r[2]["position"]) for r in rows))
+    if key in _HO_CACHE:
+        return _HO_CACHE[key]
+    nights = sorted({r[0] for r in rows})
+    tests = [n for i, n in enumerate(nights) if i >= _HO_MIN_TRAIN_NIGHTS]
+    tests = tests[-_HO_MAX_TEST_NIGHTS:]
+    res, first, used = [], [], 0
+    for n in tests:
+        train = [p for d, _, p in rows if d < n]
+        score = sorted(((t, p) for d, t, p in rows
+                        if d == n and p["filter"] == ref_filter
+                        and (_num(p.get("r2")) is None
+                             or _num(p.get("r2")) >= min_r2)),
+                       key=lambda q: q[0])
+        if not score:
+            continue
+        m = fit(train, ref_filter=ref_filter)
+        row = (m.get("filters") or {}).get(ref_filter)
+        if not row or row["n"] < _TRUST_MIN_POINTS:
+            continue
+        b = m.get("slope_steps_per_c") or 0.0
+        rs = [float(p["position"]) - (row["intercept"] + b * float(p["temp"]))
+              for _, p in score]
+        res.extend(rs)
+        first.append(rs[0])
+        used += 1
+    out = None
+    if used >= _HO_MIN_TEST_NIGHTS and len(res) >= 2:
+        out = {"sigma": round(_robust_sigma(res), 1), "n": len(res),
+               "nights": used, "median": round(_median(res), 1),
+               "first_af_mean_abs": round(sum(abs(x) for x in first)
+                                          / len(first), 1),
+               "first_af_median": round(_median(first), 1)}
+    if len(_HO_CACHE) > 16:
+        _HO_CACHE.clear()
+    _HO_CACHE[key] = out
+    return out
+
+
 def trust(config, model: dict | None = None,
           pts: list[dict] | None = None) -> dict:
     """Is the RC16 model good enough to move the focuser instead of running
@@ -1212,11 +1276,24 @@ def trust(config, model: dict | None = None,
     cfz, src = cfz_steps(config, pts)
     limit = (round(_TRUST_CFZ_FRACTION * cfz, 1) if cfz
              else _TRUST_FALLBACK_SIGMA)
-    rd = af_skip_readiness(model, _TRUST_MIN_POINTS, limit)
+    # 2026-11-28: judge the scatter on nights the fit has NOT seen (each
+    # recent night predicted from the nights before it). The in-sample
+    # sigma was circular while the counter-shift detector re-anchored
+    # points until they agreed with the fit; held-out is what a drive move
+    # tonight would actually miss by.
+    ho = heldout_error(pts, _ref_filter(config))
+    judged = dict(model, sigma_steps=ho["sigma"]) if ho else model
+    rd = af_skip_readiness(judged, _TRUST_MIN_POINTS, limit)
+    if ho:
+        rd["reasons"] = [r.replace("fit scatter", f"held-out scatter "
+                                   f"({ho['nights']} nights)")
+                         for r in rd["reasons"]]
     on = drive_mode(config) == DRIVE_DRIVE
     return {"trusted": rd["ready"], "reasons": rd["reasons"],
             "cfz_steps": (round(cfz) if cfz else None), "cfz_source": src,
             "sigma_steps": model.get("sigma_steps"), "sigma_limit": limit,
+            "heldout": ho,
+            "sigma_basis": "held-out" if ho else "in-sample",
             "drive_enabled": on, "drive_mode": drive_mode(config),
             "mode": "drive" if (on and rd["ready"]) else "advisory",
             "filters": drive_filters(model),

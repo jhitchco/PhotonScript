@@ -737,6 +737,10 @@ class PhotonScriptConfig(BaseSettings):
     blend_nb_min_sii_h: float = 1.5
     blend_nb_gate: bool = True   # autointegrate: skip an NB blend whose RC16
                                  # Ha master holds less than blend_nb_min_ha_h
+    # planner: narrowband filter order inside an RC16 target (comma list,
+    # e.g. "SII,OIII,Ha"; empty = the goal's plan order). 2026-11-28
+    # (Jeremy): SII first, the faintest signal gets the target highest.
+    plan_nb_filter_order: str = ""
     plan_nb_blend_ha_first: bool = False  # planner: a two-rig narrowband goal
                                  # (RC16 Ha plan + Piggy-600 plan) gives the
                                  # night to RC16 Ha first until it holds
