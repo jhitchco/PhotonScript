@@ -107,11 +107,36 @@ def _model(cfg) -> dict | None:
         return None
 
 
+MIN_PAIRS_MEASURED = 3   # same-night pairs that make an offset measured
+PAIRS_OVER_MODEL = 2     # pairs that replace a model offset a CFZ away
+_DEFAULT_CFZ = 110.0
+
+
+def _pairs(cfg, ref: str, model: dict | None) -> tuple[dict, float | None]:
+    """(focus_table.pair_offsets of the stored RC16 AFs, CFZ steps), or
+    ({}, None) when there are no points or anything fails."""
+    try:
+        from photonscript.scheduler import focus_model as fm
+        from photonscript.scheduler import focus_table as ft
+        pts = fm._rc16_points(cfg)
+        if not pts:
+            return {}, None
+        slope = (model or {}).get("slope_steps_per_c")
+        cfz = fm.cfz_steps(cfg, pts)[0] or _DEFAULT_CFZ
+        return ft.pair_offsets(pts, ref, slope), cfz
+    except Exception as e:  # noqa: BLE001 - never break a night over this
+        logger.warning("af_policy: AF pairs unavailable: %s", e)
+        return {}, None
+
+
 def offset_table(cfg, ref: str, model: dict | None = None) -> dict:
     """{filter: {steps, measured, source, n, n_ref}} relative to the AF
-    filter `ref`. measured = the focus model has >= min_offset_afs(cfg)
-    AF runs in the filter and in ref (source "model", steps = the model
-    offset);
+    filter `ref`. measured = >= MIN_PAIRS_MEASURED same-night L/filter AF
+    pairs (source "pairs", focus_table.pair_offsets), or the focus model
+    has >= min_offset_afs(cfg) AF runs in the filter and in ref and no
+    PAIRS_OVER_MODEL pairs disagree by more than one CFZ (source "model");
+    unmeasured with >= PAIRS_OVER_MODEL pairs: their offset (source
+    "pairs (few)", the block still autofocuses);
     else the configured focus_filter_offsets value (source "config") or 0
     (source "none"). The reference itself is 0 and measured."""
     model = _model(cfg) if model is None else model
@@ -123,6 +148,7 @@ def offset_table(cfg, ref: str, model: dict | None = None) -> dict:
     except Exception:  # noqa: BLE001
         conf = {}
     min_afs = min_offset_afs(cfg)
+    pairs, cfz = _pairs(cfg, ref, model)
     out = {}
     for f in FILTERS:
         if f == ref:
@@ -131,10 +157,28 @@ def offset_table(cfg, ref: str, model: dict | None = None) -> dict:
             continue
         mo = offs.get(f) or {}
         n, n_ref = int(mo.get("n") or 0), int(mo.get("n_ref") or 0)
-        if mo.get("steps") is not None and n >= min_afs \
-                and n_ref >= min_afs:
+        pr = pairs.get(f) or {}
+        n_pairs = int(pr.get("n") or 0)
+        model_ok = (mo.get("steps") is not None and n >= min_afs
+                    and n_ref >= min_afs)
+        disagree = (model_ok and n_pairs >= PAIRS_OVER_MODEL and cfz
+                    and abs(int(pr["steps"]) - int(mo["steps"])) > cfz)
+        if n_pairs >= MIN_PAIRS_MEASURED:
+            # 2026-11-28: same-night L/filter pairs are the measurement;
+            # the model's intercept difference (every AF of the filter on
+            # any night) put Ha at +83 when pairs read -92
+            out[f] = {"steps": int(pr["steps"]), "measured": True,
+                      "source": "pairs", "n": n, "n_ref": n_ref,
+                      "n_pairs": n_pairs}
+        elif model_ok and not disagree:
             out[f] = {"steps": int(mo["steps"]), "measured": True,
                       "source": "model", "n": n, "n_ref": n_ref}
+        elif n_pairs >= PAIRS_OVER_MODEL:
+            # too few pairs to skip the AF, but a better offset than the
+            # model (when they disagree) or a hand-set config value
+            out[f] = {"steps": int(pr["steps"]), "measured": False,
+                      "source": "pairs (few)", "n": n, "n_ref": n_ref,
+                      "n_pairs": n_pairs}
         else:
             # configured offsets are relative to the AF filter as well
             steps = int(conf.get(f, 0)) - int(conf.get(ref, 0))
@@ -192,7 +236,9 @@ def describe(spec: dict | None) -> str:
         if f == spec["ref"]:
             continue
         if r["measured"]:
-            how = f"{r['steps']:+d} (model, {r['n']} AFs)"
+            how = (f"{r['steps']:+d} (pairs, {r.get('n_pairs')} same-night)"
+                   if r.get("source") == "pairs" else
+                   f"{r['steps']:+d} (model, {r['n']} AFs)")
         elif f in spec["af_blocks"]:
             how = (f"AF each block, then {r['steps']:+d} "
                    f"({r['source']}, not measured: {r.get('n') or 0} of "

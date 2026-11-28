@@ -65,6 +65,10 @@ FILTERS = ("L", "R", "G", "B", "Ha", "OIII", "SII")
 PAIR_MAX_MIN = 30.0      # reference AF then filter AF within this many minutes
 PAIR_MAX_DT_C = 1.0      # ... and this temperature difference
 MIN_PAIRS = 3            # pairs before the pair offset is the table offset
+MIN_PAIRS_OVER_MODEL = 2  # pairs that beat a model offset a CFZ away
+PAIR_CLIP_MIN_N = 3      # pairs before outlier clipping (_clip_pairs)
+PAIR_CLIP_SIGMA = 3.0
+PAIR_CLIP_FLOOR_STEPS = 110.0
 MIN_MODEL_AFS = 3        # af_policy.MIN_OFFSET_AFS: model offset counts
 MIN_OWN_AFS = 5          # drive: AFs of the filter's own (drive_filters)
 RECENT_DAYS = 14         # drive: newest filter AF vs newest RC16 AF
@@ -115,7 +119,8 @@ def pair_offsets(pts: list[dict], ref: str = "L", slope: float | None = None,
         night = (t - timedelta(hours=12)).date().isoformat()
         per.setdefault(f, []).append((night, d))
     out = {}
-    for f, items in per.items():
+    for f, all_items in per.items():
+        items, rejected = _clip_pairs(all_items)
         ds = [d for _, d in items]
         n = len(ds)
         med = fm._median(ds)
@@ -129,7 +134,33 @@ def pair_offsets(pts: list[dict], ref: str = "L", slope: float | None = None,
                   "nights": sorted({nt for nt, _ in items}),
                   "last_night": max(nt for nt, _ in items),
                   "deltas": [round(d) for d in ds]}
+        if rejected:
+            out[f]["rejected"] = [{"night": nt, "delta": round(d)}
+                                  for nt, d in rejected]
     return out
+
+
+def _clip_pairs(items: list[tuple]) -> tuple[list, list]:
+    """(kept, rejected) (night, delta) pairs. 2026-11-28: the 2026-10-06
+    OIII/SII pairs read +79/+85 while every later night reads -50 to -160,
+    and the median of so few pairs leans on them. With >= PAIR_CLIP_MIN_N
+    pairs, a pair further than max(PAIR_CLIP_SIGMA x robust sigma,
+    PAIR_CLIP_FLOOR_STEPS) from the median is dropped (the floor, one
+    typical CFZ, keeps two nearly equal pairs from rejecting an honest
+    third). At most a third go, never the newest night's."""
+    if len(items) < PAIR_CLIP_MIN_N:
+        return list(items), []
+    ds = [d for _, d in items]
+    med = fm._median(ds)
+    sig = fm._robust_sigma(ds) or 0.0
+    lim = max(PAIR_CLIP_SIGMA * sig, PAIR_CLIP_FLOOR_STEPS)
+    newest = max(nt for nt, _ in items)
+    far = sorted((i for i, (nt, d) in enumerate(items)
+                  if abs(d - med) > lim and nt != newest),
+                 key=lambda i: -abs(items[i][1] - med))
+    drop = set(far[:len(items) // 3])
+    return ([it for i, it in enumerate(items) if i not in drop],
+            [it for i, it in enumerate(items) if i in drop])
 
 
 def _offset_for(f: str, ref: str, pairs: dict, model: dict, conf: dict,
@@ -143,6 +174,19 @@ def _offset_for(f: str, ref: str, pairs: dict, model: dict, conf: dict,
     note = None
     if pr and n_pairs >= MIN_PAIRS:
         out = {"steps": pr["steps"], "source": "pairs", "se": pr["se"]}
+    elif (pr and n_pairs >= MIN_PAIRS_OVER_MODEL and cfz
+          and mo.get("steps") is not None
+          and abs(pr["steps"] - int(mo["steps"])) > cfz):
+        # 2026-11-28: Ha model offset +83 (64 Ha AFs, mostly older nights)
+        # against two same-night pairs at -104 and -81; the night's Ha AF
+        # landed -167 from the table. Same-night pairs are immune to a
+        # whole-night shift, the intercept difference is not, so agreeing
+        # pairs win when the two disagree by more than one CFZ.
+        out = {"steps": pr["steps"], "source": "pairs (few)",
+               "se": pr["se"]}
+        note = (f"model offset {int(mo['steps']):+d} disagrees with "
+                f"{n_pairs} same-night pairs ({pr['steps']:+d}) by "
+                f"{abs(pr['steps'] - int(mo['steps']))} steps; pairs used")
     elif mo.get("steps") is not None and int(mo.get("n") or 0) >= \
             MIN_MODEL_AFS and int(mo.get("n_ref") or 0) >= MIN_MODEL_AFS:
         out = {"steps": int(mo["steps"]), "source": "model",
