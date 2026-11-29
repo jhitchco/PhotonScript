@@ -26,7 +26,7 @@ start, so a change to it takes effect only after the wrapper restarts:
 | Do this | Command (scope PC) |
 |---|---|
 | Status | `photonscript status` (pid, uptime, supervisor, version; API up / SLOW / refused / no answer, loop lag) |
-| Watch logs | `photonscript monitor` (or from the desktop: `--url https://teles-feb25.lobster-bleak.ts.net`) |
+| Watch logs | `photonscript monitor` (or from the desktop: `--url https://<scope-host>.<tailnet>.ts.net`) |
 | Stop, stay down | `photonscript stop` (`--force` to hard-kill; both leave a HOLD so the supervisor does not restart it) |
 | Restart | `photonscript restart` |
 | Start | `Start-ScheduledTask PhotonScript` |

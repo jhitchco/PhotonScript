@@ -9,17 +9,22 @@ Mission: maximize every hour of shutter time; turn it into award-winning
 astrophotography.
 
 Non-negotiables for Claude sessions (details in HANDBOOK section 7):
-- Push your work to a branch (ps-<n>-short-slug, commits start "PS-<n>:") and
-  open a PR into main; Jeremy merges. Never push to main directly and never
-  force-push (main is protected). Deploys stay Jeremy's: after a merge he pulls
-  main on the desktop and runs .\deploy\deploy.ps1 (it refuses a dirty tree
-  and ships only committed work, PS-56)
-- A session without GitHub access delivers code with cp -rf into the mounted
-  Claude folder instead (never rm -rf)
+- Work in the git checkout C:\dev\PhotonScript: one branch per change
+  (ps-<n>-short-slug, commits start "PS-<n>:"), cut from origin/main (GitHub's
+  default branch since 2026-11-29). Push the branch and open a PR into main;
+  Jeremy merges. Never push to main directly and never force-push (main is
+  protected). Deploys stay Jeremy's: after a merge he pulls main and runs
+  .\deploy\deploy.ps1 (it refuses a dirty tree and ships only committed work,
+  PS-56). The old cp -rf into the mounted Claude folder is retired
+- Anything that must happen on the scope PC itself goes through the remote
+  Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)
-- The dashboard (https://teles-feb25.lobster-bleak.ts.net/ via tailscale serve
-  -> :8100; direct http://teles-feb25.lobster-bleak.ts.net:8100/ or raw
-  http://100.94.189.77:8100 on-tailnet) is reachable ONLY via the
-  Claude-in-Chrome extension, not from the sandbox
+- The dashboard (https://<scope-host>.<tailnet>.ts.net/ via tailscale serve
+  -> :8100; direct http://<scope-host>.<tailnet>.ts.net:8100/ or raw
+  http://<scope-tailnet-ip>:8100 on-tailnet) is reachable ONLY via the
+  Claude-in-Chrome extension, not from the sandbox. The real address is
+  PS_SCOPE_URL in the desktop .env (PS_DEPLOY_URL for :8100)
+- The repo is public: never commit the scope's tailnet name or IP (a test
+  fails if one appears); use the placeholders above
 - No credentials handling; no AstroBin scraping for data tables
 - Run pytest with explicit exit-status checks (no `| tail` masking)

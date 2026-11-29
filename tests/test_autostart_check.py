@@ -178,7 +178,9 @@ class Fake:
 def opts(tmp: Path, **kw) -> ac.Options:
     base = dict(repo=REPO, data_dir=tmp,
                 nina_urls=[("1", "http://localhost:1888/v2/api"),
-                           ("2", "http://localhost:1889/v2/api")])
+                           ("2", "http://localhost:1889/v2/api")],
+                # 2026-11-29: no code default any more (PS_SCOPE_URL)
+                tailscale_url="https://scope.example.ts.net")
     base.update(kw)
     return ac.Options(**base)
 

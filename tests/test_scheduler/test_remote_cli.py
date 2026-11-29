@@ -530,8 +530,17 @@ def test_cli_remote_command_passes_args_through(monkeypatch, tmp_path):
     assert got["args"] == ["unguided-limits", "--refresh", "--json"]
     assert got["url"] == "http://s:8100" and got["confirm_write"] is True
     assert got["token"] == TOKEN and TOKEN not in res.output
+    # 2026-11-29: no code default address (public repo): without --url,
+    # PS_REMOTE_CLI_URL or PS_SCOPE_URL it refuses with a hint.
+    monkeypatch.delenv("PS_REMOTE_CLI_URL", raising=False)
+    got.clear()
+    res = CliRunner().invoke(cli.app, ["remote", "frame-check", "--last", "3"])
+    if not cli.REMOTE_DEFAULT_URL:
+        assert res.exit_code == 2 and "PS_SCOPE_URL" in res.output and not got
+    monkeypatch.setenv("PS_REMOTE_CLI_URL", "https://scope.example.ts.net")
     res = CliRunner().invoke(cli.app, ["remote", "frame-check", "--last", "3", "--compare"])
     assert got["args"] == ["frame-check", "--last", "3", "--compare"]
+    assert got["url"] == "https://scope.example.ts.net"
     assert got["confirm_write"] is False
 
 

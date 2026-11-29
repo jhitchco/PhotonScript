@@ -25,7 +25,7 @@ refuses while the armer is ARMED, RUNNING or PAUSED_UNSAFE.
 - "Normal PowerShell" = not "Run as administrator". Only the installer needs
   an elevated one. Never start PhotonScript itself from an elevated shell.
 - Paths: repo `C:\astro\PhotonScript`, data_dir `C:\Users\jeremy\.photonscript`,
-  scope API `http://100.94.189.77:8100` from the desktop.
+  scope API `http://<scope-tailnet-ip>:8100` from the desktop.
 - `SCOPE-PC` in the expected output stands for the scope PC's computer name.
 
 ## What `autostart-check` checks
@@ -53,7 +53,7 @@ refuses while the armer is ARMED, RUNNING or PAUSED_UNSAFE.
 | `log.stalls` | no `STALLED` entry in the last `--hours` (default 24) | FAIL = stall since this start: send `stalls.log` to Claude |
 | `log.supervisor` | no crash restarts in the window | WARN is expected right after the crash test; FAIL = crash-loop give-up |
 | `nina.1`, `nina.2`, `phd2` | NINA #1 (1888), NINA #2 (1889), PHD2 (4400) answer | WARN only: the service does not start them; start them before arming (`deploy\observatory-apps.ps1 -Start`, or the PS-170 daily Start task) |
-| `tailscale` | `https://teles-feb25.lobster-bleak.ts.net/api/health` answers | WARN only: `tailscale serve status` |
+| `tailscale` | `https://<scope-host>.<tailnet>.ts.net/api/health` answers | WARN only: `tailscale serve status` |
 
 ## 0. Ship the checker (desktop)
 
@@ -153,7 +153,7 @@ PASS  process.api_pid      /api/health pid 1234 is the supervised service
 PASS  log.stalls           no stalls in the last 24 h
 PASS  log.supervisor       last 24 h: 2 start(s), 0 crash restart(s)
 WARN  nina.1               http://localhost:1888/v2/api not reachable ...
-PASS  tailscale            https://teles-feb25.lobster-bleak.ts.net: HTTP 200 in 60 ms
+PASS  tailscale            https://<scope-host>.<tailnet>.ts.net: HTTP 200 in 60 ms
 AUTOSTART OK with warnings: 1 warn, 24 pass
 ```
 
@@ -171,7 +171,7 @@ Tests that the "at log on" trigger fires. Scope PC:
 3. From the desktop, confirm it is down:
 
    ```powershell
-   try { Invoke-RestMethod http://100.94.189.77:8100/api/health -TimeoutSec 5 } catch { "down: $($_.Exception.Message)" }
+   try { Invoke-RestMethod http://<scope-tailnet-ip>:8100/api/health -TimeoutSec 5 } catch { "down: $($_.Exception.Message)" }
    ```
 
    Expected: `down: ...` (connection refused or unable to connect). If
@@ -246,7 +246,7 @@ reopened afterwards (NINA x2, PHD2): PhotonScript does not start them.
    ```powershell
    $t0 = Get-Date; $wasDown = $false
    while ($true) {
-     $h = $null; try { $h = Invoke-RestMethod http://100.94.189.77:8100/api/health -TimeoutSec 5 } catch { }
+     $h = $null; try { $h = Invoke-RestMethod http://<scope-tailnet-ip>:8100/api/health -TimeoutSec 5 } catch { }
      $el = ((Get-Date) - $t0).ToString("mm\:ss")
      if ($h) { "$el UP pid $($h.pid) launcher $($h.process.launcher) up $([int]$h.uptime_s)s" } else { "$el down"; $wasDown = $true }
      if ($h -and $wasDown) { "RECOVERED after $el"; break }
@@ -284,7 +284,7 @@ On failure:
   the desktop:
 
   ```powershell
-  Invoke-RestMethod http://100.94.189.77:8100/api/health | Select-Object pid, uptime_s, @{n='launcher';e={$_.process.launcher}}
+  Invoke-RestMethod http://<scope-tailnet-ip>:8100/api/health | Select-Object pid, uptime_s, @{n='launcher';e={$_.process.launcher}}
   ```
 
   Expected: the same pid as before you disconnected, uptime still growing.

@@ -555,7 +555,18 @@ def push_text(config, date: str | None) -> str | None:
 PUSH_MAX_CHARS = 1024
 PUSH_NOTE_MARGIN = 40
 PUSH_MIN_PART = 40          # shorter than this, a trimmed line is dropped
-DASHBOARD_URL = "https://teles-feb25.lobster-bleak.ts.net/"
+# 2026-11-29: from PS_SCOPE_URL (.env), never a code default (public repo);
+# "" = a trimmed push says "trimmed to fit Pushover" without a link.
+_DEFAULT_LINK = object()
+
+
+def _dashboard_url() -> str:
+    from photonscript.shared.config import scope_url
+    u = scope_url()
+    return u + "/" if u else ""
+
+
+DASHBOARD_URL = _dashboard_url()
 
 # Line priorities, lowest kept longest. KEEP is never dropped (the night's
 # headline and a shutdown failure); RIG is a per-rig card line or the split
@@ -590,7 +601,7 @@ def _cut(line: str, n: int) -> str:
 
 
 def fit_push(parts: list[tuple[int, str]], limit: int | None = None,
-             link: str | None = DASHBOARD_URL) -> str:
+             link=_DEFAULT_LINK) -> str:
     """Join (priority, line) parts with newlines so the result fits
     `limit` characters (default PUSH_MAX_CHARS - PUSH_NOTE_MARGIN). Lines
     keep their order. When it does not fit, the highest priority number
@@ -599,6 +610,8 @@ def fit_push(parts: list[tuple[int, str]], limit: int | None = None,
     are only cut as a last resort. A trimmed push ends with a link to the
     dashboard, whose Morning report card has every line."""
     limit = int(limit if limit is not None else PUSH_MAX_CHARS - PUSH_NOTE_MARGIN)
+    if link is _DEFAULT_LINK:
+        link = DASHBOARD_URL
     lines = [[int(p), str(t)] for p, t in parts if t]
 
     def size(ls, extra=""):

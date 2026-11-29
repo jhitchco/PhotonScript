@@ -32,7 +32,10 @@ param(
     # proxy on 443. This gets both: a stable name that follows the node when the
     # tailnet IP changes, AND a direct hit on uvicorn without the flaky serve
     # proxy in the middle (which returns 502 whenever the backend blips).
-    [string]$Scope = "http://teles-feb25.lobster-bleak.ts.net:8100",
+    # 2026-11-29: the repo is public, so the address is not written here.
+    # Default: PS_DEPLOY_URL (e.g. http://<scope-host>.<tailnet>.ts.net:8100)
+    # from the environment or the repo .env.
+    [string]$Scope = "",
     [switch]$SkipTests,
     [switch]$IncludeWorkingTree,
     [switch]$AllowArmed,
@@ -44,6 +47,20 @@ param(
     [int]$VerifySeconds = 240
 )
 $repo = Split-Path $PSScriptRoot -Parent
+
+if (-not $Scope) { $Scope = "$env:PS_DEPLOY_URL".Trim() }
+if (-not $Scope) {
+    $envFile = Join-Path $repo ".env"
+    if (Test-Path $envFile) {
+        $line = Select-String -Path $envFile -Pattern '^\s*PS_DEPLOY_URL\s*=' | Select-Object -Last 1
+        if ($line) { $Scope = ($line.Line -split '=', 2)[1].Trim().Trim('"').Trim("'") }
+    }
+}
+if (-not $Scope) {
+    Write-Host "Refusing to deploy: no scope address. Add PS_DEPLOY_URL=http://<scope-host>.<tailnet>.ts.net:8100 to $repo\.env (or pass -Scope)." -ForegroundColor Red
+    exit 1
+}
+$Scope = $Scope.TrimEnd('/')
 
 # --- 1. On main, with a clean tree --------------------------------------------
 $branch = "$(git -C $repo rev-parse --abbrev-ref HEAD)".Trim()

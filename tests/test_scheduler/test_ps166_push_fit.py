@@ -8,6 +8,19 @@ import pytest
 
 from photonscript.scheduler import morning_report as mr
 
+
+@pytest.fixture(autouse=True)
+def _scope_url(monkeypatch):
+    """2026-11-29: the dashboard link comes from PS_SCOPE_URL (.env), which
+    the suite never reads; give the module a placeholder address."""
+    monkeypatch.setattr(mr, "DASHBOARD_URL", "https://scope.example.ts.net/")
+
+
+def test_no_scope_url_means_no_link(monkeypatch):
+    monkeypatch.setattr(mr, "DASHBOARD_URL", "")
+    parts = [(mr.PRI_KEEP, "Night complete."), (mr.PRI_DETAIL, "x" * 400)]
+    assert mr.fit_push(parts, limit=150).endswith("(trimmed to fit Pushover)")
+
 HEAD = ("Night ended while paused: dawn shutdown stopped the night loop and shut "
         "down: stop ok - guider stop ok - rc16 warm ok/dew ok - piggyback stop ok - "
         "piggyback warm ok/dew ok - park ok - prewarm 2026-10-10,2026-10-11")

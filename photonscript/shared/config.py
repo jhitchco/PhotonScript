@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from pydantic_settings import BaseSettings
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from photonscript.shared.models import ObservatoryLocation, TransferWindow
 from photonscript.shared.paths import expand_path, is_path_setting
@@ -17,6 +17,30 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # The .env files PhotonScriptConfig reads (tests/conftest.py turns them off so
 # the suite never sees a machine's real .env).
 ENV_FILES = (str(REPO_ROOT / ".env"), ".env")
+
+
+def scope_url() -> str:
+    """PS_SCOPE_URL (the scope's tailscale serve URL) from the environment,
+    else the .env files PhotonScriptConfig reads (later file wins), without
+    building the whole config; "" when unset. For CLI option defaults and
+    module constants; the repo is public, so the address is never a code
+    default (2026-11-29)."""
+    import os
+    val = os.environ.get("PS_SCOPE_URL")
+    if val is None:
+        files = PhotonScriptConfig.model_config.get("env_file") or ()
+        if isinstance(files, (str, Path)):
+            files = (files,)
+        for f in files:
+            try:
+                lines = Path(f).read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for ln in lines:
+                k, sep, v = ln.strip().partition("=")
+                if sep and k.strip() == "PS_SCOPE_URL":
+                    val = v.split(" #")[0].strip().strip('"').strip("'")
+    return (val or "").strip().rstrip("/")
 
 
 class PhotonScriptConfig(BaseSettings):
@@ -31,6 +55,11 @@ class PhotonScriptConfig(BaseSettings):
 
     # --- General ---
     app_name: str = "PhotonScript"
+    # 2026-11-29: the scope PC's dashboard address (tailscale serve https
+    # URL). Set it in .env on both machines; the repo is public, so the
+    # tailnet name is never a code default. "" = no dashboard links, and
+    # `photonscript remote` needs --url.
+    scope_url: str = ""
     data_dir: Path = Path.home() / ".photonscript"
     db_path: Path = Path.home() / ".photonscript" / "photonscript.db"
     log_level: str = "INFO"
@@ -287,7 +316,7 @@ class PhotonScriptConfig(BaseSettings):
     # image, a few thumbnails, contact-sheet links), sent after dawn.
     after_action_mode: str = "push"  # push | email | both | off
     after_action_after_shutdown_min: float = 40.0
-    after_action_base_url: str = "https://teles-feb25.lobster-bleak.ts.net"
+    after_action_base_url: str = ""  # "" = PS_SCOPE_URL
     after_action_smtp_host: str = "smtp.gmail.com"
     after_action_smtp_port: int = 587
     after_action_smtp_user: str = ""
@@ -619,7 +648,7 @@ class PhotonScriptConfig(BaseSettings):
                                  # missing; False = integrate anyway, the
                                  # ledger records what was missing
     # Desktop side (repo .env on the desktop): where ledgers go and runs land.
-    integration_report_url: str = "http://100.94.189.77:8100"  # scheduler the
+    integration_report_url: str = ""  # "" = PS_SCOPE_URL; scheduler the
                                  # desktop posts ledgers to and polls; "" =
                                  # ledgers stay queued in their run folders
     pixinsight_window: str = "minimized"  # automation PixInsight starts
@@ -2338,6 +2367,18 @@ class PhotonScriptConfig(BaseSettings):
             return "drive" if v else "seed"
         s = str(v or "").strip().lower()
         return "drive" if s in ("drive", "true", "on", "1", "yes") else "seed"
+
+    @model_validator(mode="after")
+    def _fill_scope_urls(self):
+        """2026-11-29: the scope's tailnet address lives only in .env
+        (PS_SCOPE_URL), not in this public repo. The after-action link and
+        the desktop's integration report URL fall back to it when unset."""
+        base = (self.scope_url or "").strip().rstrip("/")
+        if not self.after_action_base_url:
+            self.after_action_base_url = base
+        if not self.integration_report_url:
+            self.integration_report_url = base
+        return self
 
     def focus_offset_map(self) -> dict:
         """focus_filter_offsets -> {filter class: int steps}. Bad pairs are
