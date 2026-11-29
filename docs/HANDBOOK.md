@@ -89,7 +89,8 @@ fast-forward. The supervisor then waits `PS_UPDATE_VERIFY_S` (90 s) for
 that SHA until a newer one is pushed. deploy.ps1 prints "ROLLED BACK" or
 "REFUSED" from the health `update` field. State: `<data_dir>\update_state.json`.
 Check a pending update on the scope without switching: `photonscript self-update --dry-run`.
-- Claude NEVER pushes to GitHub; Jeremy runs deploy.ps1.
+- Claude pushes branches and opens PRs (PS-285, 2026-11-29); only Jeremy merges
+  to main and runs deploy.ps1, which pushes main and updates the scope.
 - Scope commit hashes can differ from desktop after rebases - verify by the
   version stamp on the dashboard header, not by hash equality.
 

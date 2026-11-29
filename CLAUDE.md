@@ -9,9 +9,13 @@ Mission: maximize every hour of shutter time; turn it into award-winning
 astrophotography.
 
 Non-negotiables for Claude sessions (details in HANDBOOK section 7):
-- Never push to GitHub; Jeremy commits, then deploys with .\deploy\deploy.ps1
-  (it refuses a dirty tree and ships only committed work, PS-56)
-- Deliver code with cp -rf into the mounted Claude folder (never rm -rf)
+- Push your work to a branch (ps-<n>-short-slug, commits start "PS-<n>:") and
+  open a PR into main; Jeremy merges. Never push to main directly and never
+  force-push (main is protected). Deploys stay Jeremy's: after a merge he pulls
+  main on the desktop and runs .\deploy\deploy.ps1 (it refuses a dirty tree
+  and ships only committed work, PS-56)
+- A session without GitHub access delivers code with cp -rf into the mounted
+  Claude folder instead (never rm -rf)
 - Never write into the ninashare mount (receive-only Syncthing)
 - The dashboard (https://teles-feb25.lobster-bleak.ts.net/ via tailscale serve
   -> :8100; direct http://teles-feb25.lobster-bleak.ts.net:8100/ or raw
