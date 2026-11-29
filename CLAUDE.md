@@ -11,7 +11,11 @@ astrophotography.
 Non-negotiables for Claude sessions (details in HANDBOOK section 7):
 - Never push to GitHub; Jeremy commits, then deploys with .\deploy\deploy.ps1
   (it refuses a dirty tree and ships only committed work, PS-56)
-- Deliver code with cp -rf into the mounted Claude folder (never rm -rf)
+- Work in the git checkout C:\dev\PhotonScript: one local branch per change,
+  cut from origin/main (GitHub's default branch since 2026-11-29); Jeremy
+  merges. The old cp -rf into the mounted Claude folder is retired
+- Anything that must happen on the scope PC itself goes through the remote
+  Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)
 - The dashboard (https://teles-feb25.lobster-bleak.ts.net/ via tailscale serve
   -> :8100; direct http://teles-feb25.lobster-bleak.ts.net:8100/ or raw

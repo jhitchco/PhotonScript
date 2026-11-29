@@ -2,7 +2,7 @@
 
 Everything needed to cold-start a working session on this system: what it is,
 where it runs, how code moves, how images move, and how integration works.
-Last updated 2026-07-07.
+Last updated 2026-11-29 (sections 2, 3 and 7: desktop checkout, branch flow, scope session).
 
 ## 1. What PhotonScript is
 
@@ -30,7 +30,9 @@ morning. GitHub: github.com/jhitchco/PhotonScript.
   `ninashare-ddpnx-urgun`); `PS_LIBRARY_DIR=C:\Users\jeremy\NINAShare\Library`
 
 ### Desktop (home, Windows: `C:\Users\sleep`)
-- Repo working copy: `C:\Users\sleep\Claude\PhotonScript` (Claude delivers here)
+- Repo working copy: `C:\dev\PhotonScript`, a git checkout of `main` (Claude
+  sessions work here on branches). The old `C:\Users\sleep\Claude\PhotonScript`
+  copy is gone.
 - Syncthing receive-only mirror: `C:\Users\sleep\ninashare` (device LJASGRM-...)
   -> `ninashare\Library\` holds accepted lights + calibration masters-to-be
 - PixInsight: `C:\Program Files\PixInsight\bin\PixInsight.exe`
@@ -59,7 +61,7 @@ pipeline adds a 1000 DN output pedestal at calibration.
 
 ## 3. Code deploy loop
 
-Desktop, from `C:\Users\sleep\Claude\PhotonScript`:
+Desktop, from `C:\dev\PhotonScript` on `main` (merge the PR first):
 ```powershell
 git add <files>; git commit -m "commit message"
 .\deploy\deploy.ps1
@@ -2404,7 +2406,7 @@ Jeremy at the keyboard.
   `photonscript restart`). Check: `GET /api/cli/jobs` shows `"enabled": true`.
   Turn it off: blank the line and restart.
 - **Desktop client:** put the same `PS_REMOTE_CLI_TOKEN=<token>` in the
-  desktop checkout's `.env` (`C:\Users\sleep\Claude\PhotonScript\.env`, never
+  desktop checkout's `.env` (`C:\dev\PhotonScript\.env`, never
   committed); `photonscript remote` reads it from there (or the environment)
   and sends it only in the header, never printed. Usage:
   `photonscript remote -- frame-check --last 3 --type SNAPSHOT --compare`,
@@ -2822,7 +2824,7 @@ and integration.
 
 ## 6. PixInsight integration pipeline (desktop)
 
-Run from `C:\Users\sleep\Claude\PhotonScript`:
+Run from `C:\dev\PhotonScript`:
 ```powershell
 # 1. stage (hardlinks from ninashare Library; -Loose relaxes dark matching
 #    to exposure+temperature, offset may differ)
@@ -3268,12 +3270,28 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
 
 ## 7. Claude session context
 
-- Mounts: `C:\Users\sleep\Claude` (deliver repo here via
-  `cp -rf /tmp/PhotonScript/. .../mnt/Claude/PhotonScript/` - never rm -rf, it
-  fails while a shell is cd'd there), `C:\Users\sleep\ninashare` (READ ONLY -
-  receive-only Syncthing, never write), `C:\Users\sleep\Astrophotography`
-  (staging + pipeline.log readable/writable directly; file deletion needs the
-  permission grant).
+- WORKFLOW (2026-11-29): Claude Code sessions run on the home desktop in the
+  git checkout `C:\dev\PhotonScript`. One local branch per change, cut from
+  `origin/main` and committed by Claude; Jeremy reviews it, pushes / merges it
+  into `main` and deploys with `deploy.ps1`. Claude never pushes and never
+  deploys. The old flow (build in a sandbox `/tmp` copy and
+  `cp -rf` it into the mounted `C:\Users\sleep\Claude\PhotonScript`) is retired.
+- DEFAULT BRANCH (2026-11-29): GitHub's default branch is now `main`, with a
+  "Protect main" ruleset. The old Claude session branch
+  `claude/remote-telescope-orchestration-gjIWc` (928 commits behind) and its
+  CLAUDE.md no longer apply; branch from `origin/main`.
+- SCOPE PC SESSION: a remote Claude Code session named "scope pc - image the
+  sky" runs on the scope PC itself. Use it for anything that has to happen on
+  that machine (logs, NINA / PHD2 / TheSky state, files under `C:\astro`,
+  `photonscript status`). Message it rather than guessing from the desktop. It
+  is not a deploy path: code still reaches the scope only via `deploy.ps1`.
+- TESTS: `.venv\Scripts\python.exe -m pytest -q` from the repo root (the same
+  gate deploy.ps1 runs; the system python has no pytest). The full suite takes
+  about 22 minutes (6443 passed, 7 skipped on 2026-11-29). Check the exit
+  status; never pipe it through `tail`.
+- Mounts: `C:\Users\sleep\ninashare` (READ ONLY - receive-only Syncthing,
+  never write), `C:\Users\sleep\Astrophotography` (staging + pipeline.log
+  readable/writable directly; file deletion needs the permission grant).
 - The sandbox/cloud CANNOT reach Tailscale. The ONLY path to the dashboard/API
   is the Claude-in-Chrome extension, which IS Jeremy's home desktop's Chrome
   (browser "pc windows at home") - the machine that has Tailscale. Always drive
