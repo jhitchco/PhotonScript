@@ -21,8 +21,14 @@ morning. GitHub: github.com/jhitchco/PhotonScript.
 ## 2. The two machines
 
 ### Scope PC (at AARO, Pier 3, Rodeo NM)
-- Tailscale: `100.94.189.77` - dashboard at `https://teles-feb25.lobster-bleak.ts.net`
-  (Tailscale `serve` -> 127.0.0.1:8100; raw `http://100.94.189.77:8100` still works on the tailnet)
+- Tailscale: `<scope-tailnet-ip>` - dashboard at `https://<scope-host>.<tailnet>.ts.net`
+  (Tailscale `serve` -> 127.0.0.1:8100; raw `http://<scope-tailnet-ip>:8100` still works on the tailnet)
+- 2026-11-29: the repo is public, so the real tailnet name and IP are not in
+  it. They live in `.env` on both machines: `PS_SCOPE_URL` (the serve https
+  address; dashboard links, `photonscript remote`, autostart check,
+  integration reports) and, on the desktop, `PS_DEPLOY_URL` (direct `:8100`,
+  for deploy.ps1). `tests/test_scope_url_setting.py` fails if either value
+  is committed again.
 - Repo: `C:\astro\PhotonScript`; runs via `run-photonscript.ps1` wrapper
   (restarts on exit code 42 = self-update)
 - NINA + PHD2 live here. Image files land here first.
@@ -1904,7 +1910,7 @@ revert as a sub doctor diagnosis (run events kind `night_pilot`, field
   a focus signal needs it.
 - Backtest (read only, nothing sent, scratch state):
   `photonscript pilot-backtest --night 2026-10-13 --url
-  http://100.94.189.77:8100 [--no-limits] [--json]`
+  http://<scope-tailnet-ip>:8100 [--no-limits] [--json]`
   (`scheduler/pilot_backtest.py`). The limits table is today's (hindsight).
   2026-10-13: 21:48 cut M31 RC16 subs 180 -> 120 s (Dec +30..+50 east),
   21:52 a human (one RC16 sub at ~2.8"/min the Piggy-600 did not show),
@@ -2587,7 +2593,7 @@ unique per goal; urls must be http(s). Nothing else reads them.
   "Progression sheet":
   `photonscript target-links --target M31 --add "Progression sheet"
   https://claude.ai/artifact/P5vqZKUQW2eQxyRhhaNRcq --url
-  http://100.94.189.77:8100`. M33 / NGC 604:
+  http://<scope-tailnet-ip>:8100`. M33 / NGC 604:
   `https://claude.ai/artifact/3YtZccfhp2spWjz7HrQ2rc`.
 
 ### Progression sheets update themselves (2026-10-24)
@@ -2819,7 +2825,7 @@ and integration.
      `ninashare-cal-rc16,ninashare-cal-piggy`, so the completeness view
      asks those folders what the desktop still needs (the Library share's
      remoteneed cache no longer lists calibration). Check with `photonscript
-     calibration-status --url http://100.94.189.77:8100` on the desktop.
+     calibration-status --url http://<scope-tailnet-ip>:8100` on the desktop.
   Undo: remove the two folders on both PCs, then the two ignore lines.
 
 ## 6. PixInsight integration pipeline (desktop)
@@ -3296,9 +3302,9 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   is the Claude-in-Chrome extension, which IS Jeremy's home desktop's Chrome
   (browser "pc windows at home") - the machine that has Tailscale. Always drive
   the dashboard through Claude-in-Chrome (navigate + javascript_tool fetch);
-  never expect the sandbox to reach `100.94.189.77`.
-- DASHBOARD URL (2026-09-26, final): `https://teles-feb25.lobster-bleak.ts.net/`
-  via `tailscale serve --bg http://127.0.0.1:8100` (set as `teles-feb25\sleep`).
+  never expect the sandbox to reach `<scope-tailnet-ip>`.
+- DASHBOARD URL (2026-09-26, final): `https://<scope-host>.<tailnet>.ts.net/`
+  via `tailscale serve --bg http://127.0.0.1:8100` (set as `<scope-host>\sleep`).
   The in-app uvicorn TLS listener (:8443, `provision-tls.ps1`) was REMOVED: the
   service runs as `jeremy`, and tailscaled refuses `tailscale cert` from a
   non-owner account, so it never came up. Direct `http://...:8100` still works.
@@ -3313,33 +3319,33 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   192.168.23.50, NINA, PHD2, TheSky, Syncthing) is not touched. A device on
   the AARO LAN that used the dashboard directly would need Tailscale.
 - DASHBOARD ACCESS (RESOLVED 2026-09-24): the canonical remote URL is the
-  Tailscale HTTPS hostname `https://teles-feb25.lobster-bleak.ts.net/`
+  Tailscale HTTPS hostname `https://<scope-host>.<tailnet>.ts.net/`
   (`serve` -> `127.0.0.1:8100` on the scope PC). Verified end-to-end: a live
   `.../api/runs` fetch returns JSON through Claude-in-Chrome from the home
   desktop. Because it's a normal https host (not a raw IP), a one-time "site"
   approval sticks, so the unattended 8:04 AM debrief no longer bounces to
   chrome://newtab. Prefer this hostname everywhere; the raw
-  `http://100.94.189.77:8100` still works on the tailnet as a fallback.
-  BACKGROUND (the old raw-IP blocker): `http://100.94.189.77:8100` is a RAW-IP
+  `http://<scope-tailnet-ip>:8100` still works on the tailnet as a fallback.
+  BACKGROUND (the old raw-IP blocker): `http://<scope-tailnet-ip>:8100` is a RAW-IP
   http site, so Chrome demanded a per-action approval on navigation that an
   unattended run had nobody to click (nights logged Status=unreachable, e.g.
   2026-09-21). That is what the hostname fixes.
   HOW IT WAS SET UP (gotchas, in case it needs redoing):
-    * `serve` MUST run on the scope PC itself (`teles-feb25`), not the home
+    * `serve` MUST run on the scope PC itself (`<scope-host>`), not the home
       desktop - a node cannot reach its own `serve` hostname, so a desktop-hosted
       serve is unreachable by the desktop's own Claude-in-Chrome.
-    * `serve` config MUST be set as the tailscaled owner (`teles-feb25\sleep`) -
+    * `serve` config MUST be set as the tailscaled owner (`<scope-host>\sleep`) -
       Administrator does NOT override the identity check (401 Unauthorized:
-      "connection from teles-feb25\jeremy not allowed"). Use
-      `runas /user:teles-feb25\sleep powershell`, then `tailscale serve --bg 8100`.
+      "connection from <scope-host>\jeremy not allowed"). Use
+      `runas /user:<scope-host>\sleep powershell`, then `tailscale serve --bg 8100`.
       Optional: `tailscale set --operator=jeremy` so jeremy can manage it later.
     * Mint the cert from a writable dir (cd `C:\Users\sleep` first; `system32`
-      gives "Access is denied"): `tailscale cert teles-feb25.lobster-bleak.ts.net`.
+      gives "Access is denied"): `tailscale cert <scope-host>.<tailnet>.ts.net`.
     * Requires MagicDNS + HTTPS certs enabled in the tailnet admin console (they
       are). `tailscale set --auto-update` is on.
     * `deploy.ps1` intentionally still defaults `$Scope` to the raw IP - it runs
       ON the scope PC, where the same-node loopback rule makes the hostname
-      unreachable. Leave deploy pointed at `http://100.94.189.77:8100`/localhost.
+      unreachable. Leave deploy pointed at `http://<scope-tailnet-ip>:8100`/localhost.
 - "SERVE PROXY IS FLAKY" WAS THE APP, NOT THE PROXY (2026-09-26 diagnosis):
   measured from the desktop, `/` took ~13.5 s DIRECT on :8100 and ~14 s via
   serve; `/api/runs` ~50 s. serve adds ~0.3-0.5 s. Causes: the dashboard ranked
@@ -3531,7 +3537,7 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   named RA / Dec when the camera PA is known (FITS WCS, the rig's newest
   plate solve, or --pa). `--compare` prints the verdict ("both round", "B
   trails along RA at 0.66"/min"). From the desktop: `--url
-  http://100.94.189.77:8100` reads GET `/api/frame-check?rig=&last=` (small
+  http://<scope-tailnet-ip>:8100` reads GET `/api/frame-check?rig=&last=` (small
   JSON); with no file and no --url it prints the command for the scope PC.
   ninaAPI has no star list or crop, only a stretched 8-bit preview.
 - AUTOFOCUS NOT FINISHING (same incident: 55 AUTOFOCUS-STARTING, 54 points,
@@ -3604,7 +3610,7 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   days on both rigs, QA'd and quarantined as usual, idempotent) and
   build_library() without a date files those folders too. Read-only
   report: `GET /api/calibration/library-report?rig=` and `photonscript
-  calibration-library [--rig R] [--url http://100.94.189.77:8100]
+  calibration-library [--rig R] [--url http://<scope-tailnet-ip>:8100]
   [--desktop-library D:\ninashare\Library] [--frames N]` list every
   calibration frame as library / quarantine / not_filed with the reason,
   whether a dark / bias fits the lights' epoch (gain, offset, SET-TEMP vs
@@ -3615,7 +3621,7 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   unless `--allow-uncalibrated`.
 - CALIBRATION COMPLETENESS (PS-182): `GET /api/calibration/completeness?rig=`
   and `photonscript calibration-status [--rig R] [--url
-  http://100.94.189.77:8100] [--mirror D:\ninashare\Library] [--nights N]`
+  http://<scope-tailnet-ip>:8100] [--mirror D:\ninashare\Library] [--nights N]`
   (exit 1 when anything is missing). One model per rig: every light set
   (target, filter, exposure, gain, offset, SET-TEMP, readout, binning) of
   the last `calibration_completeness_nights` (14) nights, every goal, plus
@@ -3647,7 +3653,7 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   calibration sweep used to run only in the dawn pass, so a disarmed night
   (10-09, manual TPoint) filed nothing. `POST /api/calibration/file`
   {"rig", "dry_run", "rejudge", "regrade", "days"} and `photonscript
-  calibration-file --url http://100.94.189.77:8100 [--dry-run] [--rejudge]
+  calibration-file --url http://<scope-tailnet-ip>:8100 [--dry-run] [--rejudge]
   [--regrade] [--days N]` (exit 1 when anything is left) file both rigs'
   calibration folders of the last 14 days now and say what was filed,
   quarantined and left, and why (QA pending, quarantined because X, older

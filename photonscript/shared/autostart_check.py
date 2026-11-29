@@ -38,7 +38,7 @@ PASS, WARN, FAIL, SKIP, INFO = "pass", "warn", "fail", "skip", "info"
 ARMER_ACTIVE = ("ARMED", "RUNNING", "PAUSED_UNSAFE", "PAUSED_OPERATOR",
                 "WATCHING")
 
-DEFAULT_TAILSCALE_URL = "https://teles-feb25.lobster-bleak.ts.net"
+DEFAULT_TAILSCALE_URL = ""  # the CLI passes PS_SCOPE_URL (public repo)
 WINLOGON_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 # The only Winlogon values ever read. DefaultPassword is deliberately absent.
 WINLOGON_VALUES = ("AutoAdminLogon", "DefaultUserName", "DefaultDomainName",

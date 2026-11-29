@@ -75,6 +75,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 
+from photonscript.shared.config import scope_url as _cfg_scope_url
+
 app = typer.Typer(
     name="photonscript",
     help="PhotonScript — Remote Telescope Orchestration Platform",
@@ -2281,7 +2283,7 @@ def guiding_report(
     guiding session, plus the guiding during each graded sub. Read-only.
 
     photonscript guiding-report --date 2026-09-26
-    photonscript guiding-report --date 2026-09-26 --url http://100.94.189.77:8100
+    photonscript guiding-report --date 2026-09-26 --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler.phd2_analysis import format_report, night_analysis
@@ -2329,7 +2331,7 @@ def sub_doctor_cmd(
     each cause the first time it would have fired, with the evidence and the
     fix. Read only: no push, no remedy, nothing written.
 
-    photonscript sub-doctor --night 2026-10-12 --url http://100.94.189.77:8100
+    photonscript sub-doctor --night 2026-10-12 --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import sub_doctor as sd
@@ -2399,7 +2401,7 @@ def pilot_backtest_cmd(
     advise mode and print what it would have done and when. Read only:
     GETs only, nothing is sent, the pilot state goes to a scratch dir.
 
-    photonscript pilot-backtest --night 2026-10-13 --url http://100.94.189.77:8100
+    photonscript pilot-backtest --night 2026-10-13 --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import pilot_backtest as pb
@@ -2491,7 +2493,7 @@ def frame_check_cmd(
     file here and no --url it prints the command to run on the scope PC.
 
     photonscript frame-check --last 2 --compare
-    photonscript frame-check --url http://100.94.189.77:8100 --compare
+    photonscript frame-check --url http://<scope-ip>:8100 --compare
     """
     import json as _json
     from photonscript.scheduler import frame_check as fc
@@ -2551,7 +2553,7 @@ def unguided_limits_cmd(
     drift model), its confidence and the probe step. Read only unless
     --refresh (writes <data_dir>/unguided_limits.json).
 
-    photonscript unguided-limits --rig rc16 --url http://100.94.189.77:8100
+    photonscript unguided-limits --rig rc16 --url http://<scope-ip>:8100
     """
     import json as _json
     from datetime import timedelta as _td
@@ -2662,7 +2664,7 @@ def core_check_cmd(
     peak and p99.9 ADU; then per filter whether the HDR short subs cover it
     and a short length that puts the core near 80% of saturation. Read only.
 
-    photonscript core-check --target M31 --rig rc16 --url http://100.94.189.77:8100
+    photonscript core-check --target M31 --rig rc16 --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import core_check as cc
@@ -2735,7 +2737,7 @@ def blend_readiness_cmd(
     (blend_nb_min_ha_h, blend_nb_min_oiii_h, blend_nb_min_sii_h) and nights
     to each threshold from tonight's plan. Read only.
 
-    photonscript blend-readiness --target "Heart Nebula" --url http://100.94.189.77:8100
+    photonscript blend-readiness --target "Heart Nebula" --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import blend_readiness as br
@@ -2795,7 +2797,7 @@ def target_links_cmd(
     Resolves the goal with GET /api/targets/detail, then PATCHes
     /api/projects2/{id} {"links": [...]} (the whole list). Desktop-side.
 
-    photonscript target-links --target M31 --add "Progression sheet" https://claude.ai/artifact/P5vqZKUQW2eQxyRhhaNRcq --url http://100.94.189.77:8100
+    photonscript target-links --target M31 --add "Progression sheet" https://claude.ai/artifact/P5vqZKUQW2eQxyRhhaNRcq --url http://<scope-ip>:8100
     """
     import json as _json
     import urllib.parse
@@ -4157,7 +4159,7 @@ def prune_nights(
 @app.command()
 def monitor(
     url: str = typer.Option("", "--url", envvar="PS_MONITOR_URL",
-                            help="Remote scheduler, e.g. http://100.94.189.77:8100 "
+                            help="Remote scheduler, e.g. http://<scope-ip>:8100 "
                                  "(default: tail the local log file)"),
     lines: int = typer.Option(50, "--lines", "-n", help="Lines of history first"),
     since: str = typer.Option("", "--since", help="Only lines newer than 30m / 2h / 1d"),
@@ -4172,7 +4174,7 @@ def monitor(
     """Tail the PhotonScript service log live, colorized by level and event.
 
     photonscript monitor                      # local log on this machine
-    photonscript monitor --url http://100.94.189.77:8100 -g cooler
+    photonscript monitor --url http://<scope-ip>:8100 -g cooler
     photonscript monitor --since 2h --level warning --no-follow
     """
     import time
@@ -4264,8 +4266,8 @@ def _probe_health(base: str, timeout: float = 30.0, slow_s: float = 2.0) -> dict
 @app.command()
 def status(
     url: str = typer.Option("http://localhost:8100", "--url",
-                            help="Scheduler to query, e.g. "
-                                 "https://teles-feb25.lobster-bleak.ts.net"),
+                            help="Scheduler to query, e.g. the PS_SCOPE_URL "
+                                 "tailscale serve address"),
     timeout: float = typer.Option(30.0, "--timeout",
                                   help="Seconds to wait for the scheduler"),
 ):
@@ -4388,7 +4390,17 @@ def _config_for_repo(repo: Path):
     return PhotonScriptConfig(_env_file=str(env)) if env.exists() else PhotonScriptConfig()
 
 
-REMOTE_DEFAULT_URL = "https://teles-feb25.lobster-bleak.ts.net"
+# 2026-11-29: from PS_SCOPE_URL (.env), never a code default (public repo).
+REMOTE_DEFAULT_URL = _cfg_scope_url()
+
+
+def _require_scope_url(url: str) -> None:
+    """Exit 2 with a hint when no scope URL is known (PS_SCOPE_URL unset
+    and no --url / PS_REMOTE_CLI_URL)."""
+    if not (url or "").strip():
+        console.print("No scope URL: set PS_SCOPE_URL in this machine's .env "
+                      "(the tailscale serve address) or pass --url", markup=False)
+        raise typer.Exit(2)
 
 
 def remote_run(url: str, token: str, args: list, *, confirm_write: bool = False,
@@ -4621,6 +4633,7 @@ def remote_screen_cmd(
         console.print("PS_REMOTE_CLI_TOKEN is not set in this machine's .env "
                       "(docs/HANDBOOK.md, Remote CLI)", markup=False)
         raise typer.Exit(2)
+    _require_scope_url(url)
     raise typer.Exit(remote_screen_fetch(url, token, Path(out), scale=scale,
                                          monitor=monitor, quality=quality))
 
@@ -4727,6 +4740,7 @@ def reject_pull_cmd(
         console.print("reject-pull: --out is inside ninashare (receive-only); "
                       "pick another folder", markup=False)
         raise typer.Exit(2)
+    _require_scope_url(url)
     raise typer.Exit(reject_pull(url, d, out_dir, rig=rig, state=state,
                                  fits=list(fits)))
 
@@ -4763,6 +4777,7 @@ def remote_cmd(
         console.print("PS_REMOTE_CLI_TOKEN is not set in this machine's .env "
                       "(docs/HANDBOOK.md, Remote CLI)", markup=False)
         raise typer.Exit(2)
+    _require_scope_url(url)
     raise typer.Exit(remote_run(url, token, list(args), confirm_write=confirm_write,
                                 timeout_s=timeout_s, wait=wait))
 
@@ -4778,8 +4793,8 @@ def autostart_check(
     hours: float = typer.Option(24.0, "--hours",
                                 help="Look-back window for stalls.log and supervisor.log"),
     tailscale_url: str = typer.Option(
-        "https://teles-feb25.lobster-bleak.ts.net", "--tailscale-url",
-        help='tailscale serve URL to probe ("" skips it)'),
+        _cfg_scope_url(), "--tailscale-url",
+        help='tailscale serve URL to probe (default PS_SCOPE_URL; "" skips it)'),
     watch_restart: bool = typer.Option(
         False, "--watch-restart",
         help="After the checks, wait for the service to be killed and time how "
@@ -4853,7 +4868,7 @@ def calibration_library_cmd(
     rig: str = typer.Option("rc16", "--rig", help="rc16 | piggyback"),
     url: str = typer.Option("", "--url",
                             help="Ask this scheduler (GET /api/calibration/library-report), "
-                                 "e.g. http://100.94.189.77:8100; default: compute here"),
+                                 "e.g. http://<scope-ip>:8100; default: compute here"),
     desktop_library: str = typer.Option("", "--desktop-library",
                                         help="Also compare with this Library mirror (default "
                                              "with --url: the integrate Library mirror)"),
@@ -4867,7 +4882,7 @@ def calibration_library_cmd(
     readout). With --url on the desktop it also says which Library frames
     the mirror still lacks (Syncthing pending). Read only.
 
-    photonscript calibration-library --url http://100.94.189.77:8100
+    photonscript calibration-library --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import calibration_library as cl
@@ -4903,7 +4918,7 @@ def calibration_status_cmd(
     rig: str = typer.Option("", "--rig", help="rc16 | piggyback (default: every rig)"),
     url: str = typer.Option("", "--url",
                             help="Ask this scheduler (GET /api/calibration/completeness), "
-                                 "e.g. http://100.94.189.77:8100; default: compute here"),
+                                 "e.g. http://<scope-ip>:8100; default: compute here"),
     mirror: str = typer.Option("", "--mirror",
                                help="Also check this Library mirror (default with --url: "
                                     "the integrate Library mirror, D:/ninashare/Library)"),
@@ -4919,7 +4934,7 @@ def calibration_status_cmd(
     the bias plan and whether the darks are light-tight. Exit 1 when
     anything is missing. Read only.
 
-    photonscript calibration-status --url http://100.94.189.77:8100
+    photonscript calibration-status --url http://<scope-ip>:8100
     """
     import json as _json
     from photonscript.scheduler import calibration_completeness as cc
@@ -4989,7 +5004,7 @@ def _rc_overrides(rcastro: str, bxt_stars: float, bxt_nonstellar: float, nxt_den
 def calibration_file_cmd(
     url: str = typer.Option("", "--url",
                             help="The scope scheduler (POST /api/calibration/file), "
-                                 "e.g. http://100.94.189.77:8100"),
+                                 "e.g. http://<scope-ip>:8100"),
     local: bool = typer.Option(False, "--local",
                                help="File on this machine instead (the scope PC only: "
                                     "it links into this config's Library)"),
@@ -5010,8 +5025,8 @@ def calibration_file_cmd(
     Prints what was filed, quarantined and left, and why. Exit 1 when
     anything is left.
 
-    photonscript calibration-file --url http://100.94.189.77:8100 --dry-run
-    photonscript calibration-file --url http://100.94.189.77:8100 --rejudge
+    photonscript calibration-file --url http://<scope-ip>:8100 --dry-run
+    photonscript calibration-file --url http://<scope-ip>:8100 --rejudge
     """
     import json as _json
     from photonscript.scheduler import calibration_filing as cf

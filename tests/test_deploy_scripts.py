@@ -130,7 +130,7 @@ def test_firewall_block_is_the_exact_complement_of_allow():
 def test_firewall_keeps_tailnet_and_localhost_and_blocks_the_lan():
     s = _read("firewall-8100.ps1")
     allow, block = _nets(_ps_array(s, "AllowRemote")), _nets(_ps_array(s, "BlockRemote"))
-    for ip in ("100.94.189.77", "100.64.0.1", "127.0.0.1", "::1",
+    for ip in ("100.101.102.103", "100.64.0.1", "127.0.0.1", "::1",
                "fd7a:115c:a1e0::1234"):
         assert _covered(allow, ip) and not _covered(block, ip), ip
     for ip in ("192.168.23.50", "192.168.23.10", "10.0.0.5", "172.16.1.1",

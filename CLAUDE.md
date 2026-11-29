@@ -17,9 +17,12 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
 - Anything that must happen on the scope PC itself goes through the remote
   Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)
-- The dashboard (https://teles-feb25.lobster-bleak.ts.net/ via tailscale serve
-  -> :8100; direct http://teles-feb25.lobster-bleak.ts.net:8100/ or raw
-  http://100.94.189.77:8100 on-tailnet) is reachable ONLY via the
-  Claude-in-Chrome extension, not from the sandbox
+- The dashboard (https://<scope-host>.<tailnet>.ts.net/ via tailscale serve
+  -> :8100; direct http://<scope-host>.<tailnet>.ts.net:8100/ or raw
+  http://<scope-tailnet-ip>:8100 on-tailnet) is reachable ONLY via the
+  Claude-in-Chrome extension, not from the sandbox. The real address is
+  PS_SCOPE_URL in the desktop .env (PS_DEPLOY_URL for :8100)
+- The repo is public: never commit the scope's tailnet name or IP (a test
+  fails if one appears); use the placeholders above
 - No credentials handling; no AstroBin scraping for data tables
 - Run pytest with explicit exit-status checks (no `| tail` masking)

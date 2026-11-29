@@ -15,7 +15,7 @@
 #
 # What keeps working: the dashboard over Tailscale (desktop 100.x, and
 # tailscale serve, which proxies from 127.0.0.1), deploy.ps1 (direct to
-# 100.94.189.77:8100 or localhost), photonscript remote / status from the
+# <scope-tailnet-ip>:8100 or localhost), photonscript remote / status from the
 # desktop. Outbound traffic is not touched: the scope PC still reaches the
 # AARO power switch (192.168.23.50), NINA, PHD2, TheSky and Syncthing. Only
 # LAN hosts opening :8100 on this PC are refused.
@@ -111,6 +111,6 @@ New-NetFirewallRule -DisplayName $AllowName -Direction Inbound -Protocol TCP -Lo
     -RemoteAddress $AllowRemote -Action Allow -Profile Any | Out-Null
 New-NetFirewallRule -DisplayName $BlockName -Direction Inbound -Protocol TCP -LocalPort $Port `
     -RemoteAddress $BlockRemote -Action Block -Profile Any | Out-Null
-Write-Host "Applied. Check from the desktop over Tailscale: GET http://100.94.189.77:$Port/api/health" -ForegroundColor Green
+Write-Host "Applied. Check from the desktop over Tailscale: GET http://<scope-tailnet-ip>:$Port/api/health" -ForegroundColor Green
 Write-Host ""
 Show-Rules
