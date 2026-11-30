@@ -73,7 +73,7 @@ APP_LABELS = {"nina1": "NINA #1 (RC16)", "nina2": "NINA #2 (Piggy-600)", "phd2":
 PASS, WARN, FAIL, UNKNOWN, INFO, NA = "pass", "warn", "fail", "unknown", "info", "na"
 STATUS_RANK = {FAIL: 0, WARN: 1, UNKNOWN: 2, INFO: 3, PASS: 4, NA: 5}
 FORMS = ("equals", "one_of", "min", "max", "not_contains", "any_true", "computed", "report")
-WHEN = ("running", "guiding", "not_guiding", "tracking")
+WHEN = ("running", "imaging", "guiding", "not_guiding", "tracking")
 DEFAULT_RULES = (Path(__file__).resolve().parents[2] / "config" / "settings"
                  / "desired_settings.toml")
 DIFF_CAP = 300            # changed paths kept per app in one diff
@@ -772,9 +772,20 @@ def _fresh_live(snap: dict, app: str) -> dict:
     return {} if sec.get("carried") else (sec.get("live") or {})
 
 
-def _when_ok(cond: str, snap: dict) -> bool:
+def _when_ok(cond: str, snap: dict, app: str | None = None) -> bool:
     if cond == "running":
         return str(snap.get("armer_state") or "") in ("RUNNING", "WATCHING")
+    if cond == "imaging":
+        # 2026-11-29: the dispatch snapshot lands before the sequence's own
+        # cool-camera step, while NINA still idles at its 10 C setpoint with
+        # the cooler off, so every night paged "cooler wrong" falsely. Judge
+        # camera rules only once this app's camera exposes or sits at its
+        # target temperature (a cooler that never comes on is caught at the
+        # first light frame).
+        if not _when_ok("running", snap):
+            return False
+        cam = _fresh_live(snap, app or "").get("camera") or {}
+        return bool(cam.get("IsExposing")) or bool(cam.get("AtTargetTemp"))
     phd2 = _fresh_live(snap, "phd2")
     if cond == "guiding":
         return phd2.get("app_state") == "Guiding"
@@ -789,7 +800,9 @@ def _when_ok(cond: str, snap: dict) -> bool:
     return False
 
 
-WHEN_TEXT = {"running": "while a night runs", "guiding": "while PHD2 guides",
+WHEN_TEXT = {"running": "while a night runs",
+             "imaging": "once the camera images or reaches its setpoint",
+             "guiding": "while PHD2 guides",
              "not_guiding": "while PHD2 is not guiding",
              "tracking": "while the mount tracks"}
 
@@ -1008,7 +1021,7 @@ def evaluate_rule(r: dict, snap: dict, config, ctx: dict | None = None) -> dict:
     if not settings:
         return done(UNKNOWN, note=f"{APP_LABELS.get(app, app)} never read")
     for w in r.get("when") or []:
-        if not _when_ok(w, snap):
+        if not _when_ok(w, snap, app):
             return done(NA, note=f"judged only {WHEN_TEXT.get(w, w)}")
     if r.get("computed"):
         fn = COMPUTED.get(r["computed"])

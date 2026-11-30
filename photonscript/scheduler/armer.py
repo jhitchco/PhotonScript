@@ -550,6 +550,19 @@ class Armer:
         while a night runs (stored only when something changed)."""
         try:
             from photonscript.scheduler.settings_ledger import hourly_due
+            # 2026-11-29: one more at astro dusk, once per night, so the
+            # camera rules (judged only once imaging) are checked as imaging
+            # starts, not up to an hour after the pre-config dispatch.
+            night = self.plan.get("night_of")
+            try:
+                dusk = datetime.fromisoformat(str(self.plan.get("dusk_utc")).rstrip("Z"))
+            except (TypeError, ValueError):
+                dusk = None
+            if (dusk and night and now >= dusk
+                    and getattr(self, "_ledger_dusk_night", None) != night):
+                self._ledger_dusk_night = night
+                self._ledger("imaging start (dusk)")
+                return
             if hourly_due(self.config, getattr(self, "_ledger_last", None), now):
                 self._ledger("hourly")
         except Exception as e:  # noqa: BLE001

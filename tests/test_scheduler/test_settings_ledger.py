@@ -434,6 +434,50 @@ def test_running_only_rules_and_disconnected_devices(tmp_path, pushes):
     assert _row(off, "nina1_camera_gain")["status"] == "na"
 
 
+def _cam(setpoint, cooler_on, at_target, exposing):
+    def fn(fx):
+        fx["devices"]["camera"]["Response"].update(
+            TemperatureSetPoint=setpoint, CoolerOn=cooler_on, AtTargetTemp=at_target,
+            IsExposing=exposing, Temperature=20.6 if not at_target else setpoint)
+    return fn
+
+
+COOLER_RULES = ("nina1_cooler_setpoint", "nina1_cooler_on",
+                "nina2_cooler_setpoint", "nina2_cooler_on")
+
+
+def test_cooler_rules_wait_for_imaging_not_the_dispatch_moment(tmp_path, pushes):
+    """2026-11-29: the dispatch snapshot read NINA's idle 10 C setpoint with
+    the cooler off (the sequence's cool step had not run yet) and paged
+    'Settings wrong' every night. Judged only once the camera images or sits
+    at its setpoint."""
+    cfg = _cfg(tmp_path)
+    idle = _cam(10, False, False, False)
+    r = _take(cfg, nina1=_nina_collector("nina1", idle),
+              nina2=_nina_collector("nina2", idle))
+    for rid in COOLER_RULES:
+        assert _row(r, rid)["status"] == "na", rid
+        assert "setpoint" in _row(r, rid)["note"]
+    assert not any("cooler" in m for m in pushes)
+    cooled = _cam(0, True, True, False)
+    ok = _take(cfg, T0 + timedelta(minutes=40), nina1=_nina_collector("nina1", cooled),
+               nina2=_nina_collector("nina2", cooled))
+    for rid in COOLER_RULES:
+        assert _row(ok, rid)["status"] == "pass", rid
+
+
+def test_cooler_left_off_is_caught_at_the_first_light_frame(tmp_path, pushes):
+    cfg = _cfg(tmp_path)
+    r = _take(cfg, nina1=_nina_collector("nina1", _cam(10, False, False, True)))
+    assert _row(r, "nina1_cooler_setpoint")["status"] == "fail"
+    assert _row(r, "nina1_cooler_on")["status"] == "fail"
+    assert any("RC16 cooler" in m for m in pushes)
+    # cooled to the wrong setpoint: at target, so judged without exposing
+    w = _take(cfg, T0 + timedelta(hours=1), nina1=_nina_collector("nina1", _cam(10, True, True, False)))
+    assert _row(w, "nina1_cooler_setpoint")["status"] == "fail"
+    assert _row(w, "nina1_cooler_on")["status"] == "pass"
+
+
 def test_focus_offsets_and_focuser_reset(tmp_path, pushes):
     cfg = _cfg(tmp_path, focus_filter_offsets="Ha:120")
 
@@ -651,6 +695,29 @@ def test_armer_requests_on_state_change_only(tmp_path, monkeypatch):
     a._ledger_hourly(datetime.utcnow())     # just requested: not due
     assert len(seen) == 2
     a._ledger_hourly(datetime.utcnow() + timedelta(minutes=61))
+    assert seen[-1] == "hourly"
+
+
+def test_armer_snapshots_once_at_dusk(tmp_path, monkeypatch):
+    from photonscript.scheduler.armer import Armer
+    cfg = _cfg(tmp_path)
+    seen = []
+    monkeypatch.setattr(sl, "request", lambda c, reason, state=None: seen.append(reason) or True)
+    a = Armer(cfg)
+    dusk = datetime.utcnow().replace(microsecond=0)
+    a.plan = dict(a.plan, night_of="2026-11-29", dusk_utc=dusk.isoformat() + "Z")
+    a._ledger_last = dusk - timedelta(minutes=33)            # the dispatch snapshot
+    a._ledger_hourly(dusk - timedelta(minutes=1))
+    assert seen == []
+    a._ledger_hourly(dusk + timedelta(seconds=10))
+    assert seen == ["imaging start (dusk)"]
+    a._ledger_hourly(dusk + timedelta(minutes=5))             # once per night
+    assert seen == ["imaging start (dusk)"]
+    a._ledger_hourly(dusk + timedelta(minutes=62))
+    assert seen[-1] == "hourly"
+    a.plan["dusk_utc"] = "garbage"                            # never blocks hourly
+    a._ledger_last = None
+    a._ledger_hourly(dusk + timedelta(hours=3))
     assert seen[-1] == "hourly"
 
 
