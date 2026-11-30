@@ -29,6 +29,14 @@ exposure and has no common direction. So, per rig:
                        raise the other rig's ecc by CONTROL_ECC_DELTA or more
                        and the other rig is round, the mount is not drifting
 
+    sudden jump        tonight's bad window against the earlier nights at the
+                       SAME exposure: a trail JUMP_RATIO (2x) or more over
+                       that baseline is a sudden change (wind, a front, the
+                       mount), and static optics do not change between
+                       nights. Then the cross-night scaling (which the good
+                       history subs dominate) says nothing about tonight and
+                       is set aside (2026-11-29: Piggy-600 trail ~19" vs a
+                       2.8" baseline at 120 s, one axis, called optics).
     classify(...)      optics when the trail is flat; or, with no proof it
                        scales, when the axis is not common or the control
                        rig is round. Tracking when it scales with a common
@@ -53,6 +61,8 @@ STEADY_SPAN_MIN = 60.0     # ... at least this many minutes
 AXIS_R_MIN = 0.45          # stars stretched one way (axial R) at least this
 AXIS_SPREAD_MAX = 25.0     # frames' trail axes agree within this
 CONTROL_ECC_DELTA = 0.12   # the drift would raise the other rig's ecc this much
+JUMP_RATIO = 2.0           # window trail this many times the baseline: sudden
+JUMP_MIN_BASE = 6          # fewest earlier-night subs at that exposure
 
 OPTICS_FIX = ("Elongation that does not grow with the exposure is optical, "
               "not tracking: check focus (HFR now vs the AF curve minimum; "
@@ -144,6 +154,38 @@ def exposure_scaling(rows: list[dict], *, exp_ratio_min: float = EXP_RATIO_MIN,
     out["why"] = (f"{lo['exp_s']:g} s {lo['trail_arcsec']:g}\" (n {lo['n']}) vs "
                   f"{hi['exp_s']:g} s {hi['trail_arcsec']:g}\" (n {hi['n']}): "
                   f"trail x{tr:.2f} for x{er:.2f} exposure")
+    return out
+
+
+def sudden_jump(window: list[dict], baseline: list[dict], *,
+                ratio_min: float = JUMP_RATIO, min_base: int = JUMP_MIN_BASE) -> dict:
+    """window / baseline: [{exp_s, trail_arcsec}] (the bad window's subs and
+    the earlier nights'). Compares the window's median trail with the
+    baseline's at the window's most common exposure. {jump True | False |
+    None, exp_s, trail_arcsec, base_arcsec, base_n, ratio, why}."""
+    def ok(r):
+        return _num(r.get("exp_s")) and _num(r.get("trail_arcsec")) is not None
+    ws = [r for r in window or [] if ok(r)]
+    if not ws:
+        return {"jump": None, "why": "no measured window subs"}
+    exp = statistics.mode(round(_num(r["exp_s"]), 0) for r in ws)
+    wt = _med([_num(r["trail_arcsec"]) for r in ws if round(_num(r["exp_s"]), 0) == exp])
+    base = [_num(r["trail_arcsec"]) for r in baseline or []
+            if ok(r) and round(_num(r["exp_s"]), 0) == exp]
+    out = {"jump": None, "exp_s": exp,
+           "trail_arcsec": round(wt, 2) if wt is not None else None, "base_n": len(base)}
+    if len(base) < min_base:
+        out["why"] = f"fewer than {min_base} earlier subs at {exp:g} s"
+        return out
+    bt = _med(base)
+    out["base_arcsec"] = round(bt, 2) if bt is not None else None
+    if not bt or wt is None:
+        out["why"] = "no baseline trail"
+        return out
+    r = wt / bt
+    out.update(ratio=round(r, 2), jump=r >= ratio_min,
+               why=(f'{exp:g} s trail {wt:.1f}" vs {bt:.1f}" on earlier nights '
+                    f"(n {len(base)}): x{r:.1f}"))
     return out
 
 
@@ -260,14 +302,23 @@ def control(rate_arcsec_min, partners: list[dict], scale_arcsec: float, *,
 
 
 def classify(scaling: dict | None, axis: dict | None, ctrl: dict | None,
-             steady: dict | None = None, rotation: bool = False) -> dict:
+             steady: dict | None = None, rotation: bool = False,
+             jump: dict | None = None) -> dict:
     """{verdict optics | tracking, confidence high | medium | low, reasons
     [...], against [...]}. rotation: the stars stretch tangentially (field
-    rotation), which has no single axis and still is tracking."""
-    sv = (scaling or {}).get("verdict")
+    rotation), which has no single axis and still is tracking. jump: a
+    sudden_jump() that fired sets the cross-night scaling and steadiness
+    aside."""
+    sudden = bool((jump or {}).get("jump"))
+    sv = None if sudden else (scaling or {}).get("verdict")
+    if sudden:
+        steady = None
     common = (axis or {}).get("common")
     cv = (ctrl or {}).get("verdict")
     reasons, against = [], []
+    if sudden:
+        against.append("sudden: " + jump.get("why", "") + " (static optics do not "
+                       "change between nights)")
     if sv == "flat":
         reasons.append("trail does not scale with exposure: " + scaling.get("why", ""))
     elif sv == "scales":

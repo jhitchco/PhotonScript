@@ -740,3 +740,46 @@ def test_tracking_kept_when_trail_scales_with_a_common_axis(tmp_path):
     assert oc["scaling"]["verdict"] == "scales" and oc["scaling"]["trail_ratio"] >= 1.3
     assert oc["axis"]["common"] is True and oc["verdict"] == "tracking"
     assert d["action"]["id"].startswith("shorten_subs:")
+
+
+def test_ovt_sudden_jump():
+    def rows(exp, tr, n):
+        return [{"exp_s": exp, "trail_arcsec": tr} for _ in range(n)]
+    j = ovt.sudden_jump(rows(120, 19.0, 3), rows(120, 2.8, 40) + rows(300, 3.4, 200))
+    assert j["jump"] is True and j["exp_s"] == 120 and j["base_arcsec"] == 2.8
+    assert j["ratio"] == pytest.approx(6.79, abs=0.01) and "x6.8" in j["why"]
+    assert ovt.sudden_jump(rows(120, 4.0, 3), rows(120, 2.8, 40))["jump"] is False
+    # no baseline at the window's exposure: cannot tell
+    assert ovt.sudden_jump(rows(60, 19.0, 3), rows(120, 2.8, 40))["jump"] is None
+    assert ovt.sudden_jump(rows(120, 19.0, 3), rows(120, 2.8, 5))["jump"] is None
+    assert ovt.sudden_jump([], rows(120, 2.8, 40))["jump"] is None
+    flat = {"verdict": "flat", "why": "x"}
+    one = {"common": True, "why": "one axis"}
+    none_ = {"common": False, "why": "spread"}
+    c = ovt.classify(flat, one, None, jump=j)
+    assert c["verdict"] == "tracking" and any(a.startswith("sudden:") for a in c["against"])
+    # a sudden change with no common axis still reads optics (no single drift)
+    assert ovt.classify(flat, none_, None, jump=j)["verdict"] == "optics"
+    assert ovt.classify(flat, one, None, jump={"jump": False})["verdict"] == "optics"
+
+
+def test_sudden_trail_on_one_axis_is_not_called_optics(tmp_path):
+    """2026-11-29 Piggy-600: 120 s subs at HFR ~5.3 px, ecc ~0.76 on one
+    axis, where the three nights before sat at HFR ~2.2, ecc ~0.3 (120 s)
+    and ~0.38 (300 s). The good history at 120 s vs 300 s is flat, which
+    called tonight 'optics: check tilt and collimation'."""
+    cfg = _cfg(tmp_path)
+    hist = (_series("piggyback", "2026-11-27", "02:00:00", 20, 120, 0.30, 2.2, axis=97.0,
+                    fails=())
+            + _series("piggyback", "2026-11-27", "03:00:00", 30, 300, 0.38, 2.2,
+                      axis=97.0, fails=()))
+    tonight = _series("piggyback", "2026-11-30", "02:05:00", 7, 120, 0.76, 5.3, axis=97.0,
+                      r=0.9, fails=("ecc",))
+    d = sd.diagnose(cfg, "piggyback", tonight[-3:], subs=tonight, ctx={
+        "armed": "unguided", "history_subs": hist})
+    oc = d["evidence"]["optics_check"]
+    assert oc["scaling"]["verdict"] == "flat"            # still shown as evidence
+    assert oc["jump"]["jump"] is True and oc["jump"]["exp_s"] == 120
+    assert oc["verdict"] == "tracking", d["headline"]
+    assert d["cause"] != "optics"
+    assert "collimation" not in d["fix"]

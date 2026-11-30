@@ -360,11 +360,13 @@ def from_ovt_fix(scaling: dict, oc: dict) -> str:
 
 
 def optics_check(config, rig: str, bad: list[tuple[dict, dict]], rows: list[dict],
-                 *, axes, rs, rotation: bool, rate) -> dict:
+                 *, axes, rs, rotation: bool, rate,
+                 baseline: list[dict] | None = None) -> dict:
     """optics_vs_tracking over the window's bad subs: exposure scaling (the
-    window's filter first, else every filter), steadiness, the common axis
-    and the other rig as a control. {scaling, steady, axis, control,
-    verdict, confidence, reasons, against}."""
+    window's filter first, else every filter), steadiness, the common axis,
+    the other rig as a control, and the sudden jump of the window's trail
+    over `baseline` (the earlier nights' rows). {scaling, steady, axis,
+    control, jump, verdict, confidence, reasons, against}."""
     from photonscript.scheduler import optics_vs_tracking as ovt
     filt = Counter(s.get("filter") for s, _ in bad).most_common(1)[0][0] if bad else None
     same = [r for r in rows if r.get("filter") == filt]
@@ -384,8 +386,10 @@ def optics_check(config, rig: str, bad: list[tuple[dict, dict]], rows: list[dict
     ctrl = ovt.control(rate, partners, _scale(config, other) if other else 0.0)
     if other:
         ctrl["rig"] = other
-    c = ovt.classify(scaling, axis, ctrl, steady, rotation=rotation)
-    return {"scaling": scaling, "steady": steady, "axis": axis, "control": ctrl, **c}
+    jump = ovt.sudden_jump(scaling_rows(config, rig, [s for s, _ in bad]), baseline or [])
+    c = ovt.classify(scaling, axis, ctrl, steady, rotation=rotation, jump=jump)
+    return {"scaling": scaling, "steady": steady, "axis": axis, "control": ctrl,
+            "jump": jump, **c}
 
 
 def _phd2_view(states: list[dict], live: dict | None) -> dict:
@@ -738,7 +742,8 @@ def diagnose(config, rig: str, window: list[dict], *, subs: list[dict] | None = 
         rows = scaling_rows(config, rig, list(ctx.get("history_subs") or []) + list(subs),
                             w_last[1] if w_last else None)
         oc = optics_check(config, rig, bad, rows, axes=axes, rs=rs,
-                          rotation=kind == "field rotation", rate=rate)
+                          rotation=kind == "field rotation", rate=rate,
+                          baseline=scaling_rows(config, rig, ctx.get("history_subs") or []))
         head = (f"{label} subs trail{dirn}: ecc {ev['ecc']}, ~{trail.get('length_arcsec', '?')}\" "
                 f"in {cur:g} s (~{rate if rate is not None else '?'}\"/min); {where}")
         if oc["verdict"] == "optics":
