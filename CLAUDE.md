@@ -15,7 +15,14 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
   Jeremy merges. Never push to main directly and never force-push (main is
   protected). Deploys stay Jeremy's: after a merge he pulls main and runs
   .\deploy\deploy.ps1 (it refuses a dirty tree and ships only committed work,
-  PS-56). The old cp -rf into the mounted Claude folder is retired
+  PS-56). Claude runs it only when Jeremy says so in the session; the scope
+  refuses a restart while ARMED or PAUSED_UNSAFE unless -AllowArmed /
+  -AllowPaused (HANDBOOK section 3). The old cp -rf into the mounted Claude
+  folder is retired
+- Night facts on the dashboard: GET /api/nightplan (tonight's schedule),
+  /api/arm (armer state), /api/morning/report?date= (a night's report card),
+  /api/report/<date>/email-bundle ("sent" says whether the after-action email
+  went out)
 - Anything that must happen on the scope PC itself goes through the remote
   Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)
