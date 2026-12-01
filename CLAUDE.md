@@ -9,11 +9,20 @@ Mission: maximize every hour of shutter time; turn it into award-winning
 astrophotography.
 
 Non-negotiables for Claude sessions (details in HANDBOOK section 7):
-- Never push to GitHub; Jeremy commits, then deploys with .\deploy\deploy.ps1
-  (it refuses a dirty tree and ships only committed work, PS-56)
-- Work in the git checkout C:\dev\PhotonScript: one local branch per change,
-  cut from origin/main (GitHub's default branch since 2026-11-29); Jeremy
-  merges. The old cp -rf into the mounted Claude folder is retired
+- Work in the git checkout C:\dev\PhotonScript: one branch per change
+  (ps-<n>-short-slug, commits start "PS-<n>:"), cut from origin/main (GitHub's
+  default branch since 2026-11-29). Push the branch and open a PR into main;
+  Jeremy merges. Never push to main directly and never force-push (main is
+  protected). Deploys stay Jeremy's: after a merge he pulls main and runs
+  .\deploy\deploy.ps1 (it refuses a dirty tree and ships only committed work,
+  PS-56). Claude runs it only when Jeremy says so in the session; the scope
+  refuses a restart while ARMED or PAUSED_UNSAFE unless -AllowArmed /
+  -AllowPaused (HANDBOOK section 3). The old cp -rf into the mounted Claude
+  folder is retired
+- Night facts on the dashboard: GET /api/nightplan (tonight's schedule),
+  /api/arm (armer state), /api/morning/report?date= (a night's report card),
+  /api/report/<date>/email-bundle ("sent" says whether the after-action email
+  went out)
 - Anything that must happen on the scope PC itself goes through the remote
   Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)
