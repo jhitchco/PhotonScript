@@ -2627,6 +2627,31 @@ design of the hand-built sheets).
   [--changed TEXT] [--title TEXT]] [--edit ID --changed TEXT] [--import-seed
   DIR] [--pending] [--published] [--root DIR] [--json]`.
 
+### Morning report email and the whole-night chart (PS-290, 2026-12-01)
+
+Each morning a desktop scheduled task ("photonscript-send-night-report",
+10:00 local, runs while the Claude desktop app is open) has Claude write
+last night's report in the format of the Nov 11 to Nov 28 emails and send
+ONE email to Jeremy, then `POST /api/report/<date>/sent` so the scope's plain
+after-action email (PS-260 bundle) does not also go out. Jeremy's call on
+2026-12-01: no asking first, one email.
+
+The report leads with the whole-night chart:
+`photonscript night-overview --date <night> --out <dir> [--notes notes.json]`
+(`photonscript/reporting/night_overview.py`; reads `/api/runs/<date>` and
+`/api/runs/<date>/timeline`, writes `night_overview_<date>.png`, 2800 px).
+Rows: mount, RC16 and Piggy-600 target and activity, then FWHM,
+eccentricity, Piggy sky and RC16 stars per sub (colour = QA class from
+`reporting/night_chart.py`, shape = filter, hollow = test frame), and the
+cumulative kept hours per rig. One colour per target on both rigs, named in
+a Targets legend. The FWHM rows widen to the night's 95th percentile (never
+past 1.15 x the gate) so a soft night is drawn, not pinned at the top.
+Re-arm, flats, park, dusk and dawn come from the data; the night's own
+findings go in the notes file: `events` ([utc, label]), `callouts`
+({row fwhm|ecc|sky|stars, rig, at, text}) and `cal_span` (a focus
+calibration block). `reporting/night_chart.py` still draws the per-target
+"through the night" close-ups.
+
 ### Mosaic goals (PS-111)
 
 A mosaic is ONE goal made of RC16 panel goals: each panel is its own project
