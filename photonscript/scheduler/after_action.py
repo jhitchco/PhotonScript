@@ -302,40 +302,53 @@ def build(cfg, date: str) -> dict:
             "url": report_url(cfg, date)}
 
 
-def render_html(rep: dict, src, max_width: int = 1400) -> str:
+# The page keeps the dashboard's dark look. The email is black on white:
+# Gmail drops the dark background, which left light grey text on white
+# (Jeremy, 2026-11-30: "black text on white, please").
+DARK = {"bg": "#151920", "fg": "#e2e6ec", "dim": "#969eaa", "link": "#7fa8e6"}
+LIGHT = {"bg": "#ffffff", "fg": "#000000", "dim": "#444444", "link": "#1a56b0"}
+
+
+def render_html(rep: dict, src, max_width: int = 1400, theme: dict | None = None) -> str:
     """The report as HTML. src(name, bytes, mime) -> the img src to use
     (a data: URI for the page, a cid: for the email). Inline styles only
-    (Gmail drops <style> blocks)."""
+    (Gmail drops <style> blocks). theme: DARK (default, the page) or LIGHT
+    (the email)."""
     e = html.escape
-    parts = ["<div style=\"font-family:Segoe UI,Arial,sans-serif;background:#151920;"
-             f"color:#e2e6ec;padding:16px;max-width:{int(max_width)}px\">",
-             f"<h2 style=\"margin:0 0 6px\">{e(rep['title'])}</h2>",
-             f"<p style=\"color:#969eaa;margin:0 0 14px\">{rep['kept']} kept, "
-             f"{rep['rejected']} rejected. Full page: <a style=\"color:#7fa8e6\" "
+    t_ = theme or DARK
+    parts = ["<div style=\"font-family:Segoe UI,Arial,sans-serif;"
+             f"background:{t_['bg']};color:{t_['fg']};padding:16px;"
+             f"max-width:{int(max_width)}px\">",
+             f"<h2 style=\"margin:0 0 6px;color:{t_['fg']}\">{e(rep['title'])}</h2>",
+             f"<p style=\"color:{t_['dim']};margin:0 0 14px\">{rep['kept']} kept, "
+             f"{rep['rejected']} rejected. Full page: <a style=\"color:{t_['link']}\" "
              f"href=\"{e(rep['url'])}\">{e(rep['url'])}</a></p>"]
     if rep.get("timeline_png"):
         parts.append(f"<img alt=\"Night timeline\" width=\"100%\" style=\"max-width:100%;"
                      "height:auto;display:block;border-radius:6px\" "
                      f"src=\"{src('timeline', rep['timeline_png'], 'image/png')}\">")
     if rep.get("thumbs"):
-        parts.append("<h3>Subs</h3><div>")
+        parts.append(f"<h3 style=\"color:{t_['fg']}\">Subs</h3><div>")
         for i, t in enumerate(rep["thumbs"]):
             col = "#2ea05a" if t["kind"] == "kept" else "#cd463c"
             parts.append(
                 "<div style=\"display:inline-block;vertical-align:top;margin:0 10px 12px 0;"
                 f"width:{THUMB_W}px\"><img style=\"width:100%;border:2px solid {col};"
                 f"border-radius:4px\" src=\"{src(f'thumb{i}', t['bytes'], 'image/png')}\">"
-                f"<div style=\"font-size:13px\">{e(t['caption'])}</div>"
-                f"<div style=\"font-size:12px;color:#969eaa\">{e(t['why'])}</div></div>")
+                f"<div style=\"font-size:13px;color:{t_['fg']}\">{e(t['caption'])}</div>"
+                f"<div style=\"font-size:12px;color:{t_['dim']}\">{e(t['why'])}</div></div>")
         parts.append("</div>")
     if rep.get("links"):
-        parts.append("<h3>Integration contact sheets</h3><ul>")
+        parts.append(f"<h3 style=\"color:{t_['fg']}\">Integration contact sheets</h3>"
+                     f"<ul style=\"color:{t_['fg']}\">")
         for ln in rep["links"]:
-            parts.append(f"<li>{e(str(ln['target']))}: <a style=\"color:#7fa8e6\" "
+            parts.append(f"<li>{e(str(ln['target']))}: <a style=\"color:{t_['link']}\" "
                          f"href=\"{e(ln['url'])}\">{e(ln['label'])}</a></li>")
         parts.append("</ul>")
-    parts.append("<h3>Report card</h3><div style=\"font-size:14px;line-height:1.45\">")
-    parts += [f"<p style=\"margin:0 0 8px\">{e(ln)}</p>" for ln in rep["lines"]]
+    parts.append(f"<h3 style=\"color:{t_['fg']}\">Report card</h3>"
+                 f"<div style=\"font-size:14px;line-height:1.45;color:{t_['fg']}\">")
+    parts += [f"<p style=\"margin:0 0 8px;color:{t_['fg']}\">{e(ln)}</p>"
+              for ln in rep["lines"]]
     parts.append("</div></div>")
     return "".join(parts)
 
@@ -375,7 +388,7 @@ def email_message(cfg, rep: dict) -> EmailMessage:
     def cid(name, b, mime):
         imgs.append((name, b, mime))
         return f"cid:{name}"
-    msg.add_alternative(render_html(rep, cid, max_width=EMAIL_W), subtype="html")
+    msg.add_alternative(render_html(rep, cid, max_width=EMAIL_W, theme=LIGHT), subtype="html")
     html_part = msg.get_payload()[-1]
     for name, b, mime in imgs:
         main, sub = mime.split("/", 1)
@@ -429,7 +442,7 @@ def email_bundle(cfg, date: str, early: bool = False, rep: dict | None = None) -
     def cid(name, b, mime):
         imgs.append((name, b, mime))
         return f"cid:att{len(imgs) - 1}"
-    body = render_html(rep, cid, max_width=EMAIL_W)
+    body = render_html(rep, cid, max_width=EMAIL_W, theme=LIGHT)
     base = str(getattr(cfg, "after_action_base_url", "") or "").rstrip("/")
     ext = {"image/png": "png", "image/jpeg": "jpg"}
     images = []
