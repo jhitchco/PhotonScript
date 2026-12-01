@@ -1943,6 +1943,39 @@ def campaign_mirror_cmd(
     raise typer.Exit(1 if res["errors"] else 0)
 
 
+@app.command("night-overview")
+def night_overview_cmd(
+    date: str = typer.Option(..., "--date", help="The night (YYYY-MM-DD, the evening date)"),
+    out: str = typer.Option(..., "--out", help="Folder for night_overview_<date>.png"),
+    notes: str = typer.Option("", "--notes",
+                              help="JSON file with the night's annotations (cal_span, events, callouts)"),
+    url: str = typer.Option("", "--url", help="Scheduler (default integration_report_url)"),
+):
+    """PS-290: draw the whole-night overview chart for the morning report email
+    (targets and activity per rig, FWHM, eccentricity, sky, stars and kept
+    hours per sub over the night). Reads /api/runs/<date> and its timeline.
+
+    photonscript night-overview --date 2026-11-30 --out C:/tmp/aar --notes notes.json
+    """
+    import json as _json
+    from photonscript.reporting.night_overview import draw_night
+    cfg = _config_for_repo(Path(__file__).resolve().parents[1])
+    base = (url or getattr(cfg, "integration_report_url", "")).rstrip("/")
+    if not base:
+        console.print("night overview: no scheduler URL (--url, or PS_SCOPE_URL / "
+                      "PS_INTEGRATION_REPORT_URL in .env)", markup=False)
+        raise typer.Exit(1)
+    try:
+        n = _json.loads(Path(notes).read_text(encoding="utf-8")) if notes else None
+        path, counts = draw_night(date, out, base, n)
+    except Exception as e:  # noqa: BLE001
+        console.print(f"night overview: {e}", markup=False)
+        raise typer.Exit(1)
+    console.print(path, markup=False, highlight=False)
+    console.print(_json.dumps(counts), markup=False, highlight=False)
+    raise typer.Exit(0)
+
+
 @app.command("report-bundle")
 def report_bundle_cmd(
     date: str = typer.Option(..., "--date", help="The night (YYYY-MM-DD, the evening date)"),
