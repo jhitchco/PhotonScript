@@ -11,8 +11,9 @@ astrophotography.
 Non-negotiables for Claude sessions (details in HANDBOOK section 7):
 - Work in the git checkout C:\dev\PhotonScript: one branch per change
   (ps-<n>-short-slug, commits start "PS-<n>:"), cut from origin/main (GitHub's
-  default branch since 2026-11-29). Push the branch and open a PR into main;
-  Jeremy merges. Never push to main directly and never force-push (main is
+  default branch since 2026-11-29). Push the branch, open a PR into main
+  and merge it yourself once the tests pass (PS-291: Jeremy's default since
+  2026-12-01). Never push to main directly and never force-push (main is
   protected). Deploys stay Jeremy's: after a merge he pulls main and runs
   .\deploy\deploy.ps1 (it refuses a dirty tree and ships only committed work,
   PS-56). Claude runs it only when Jeremy says so in the session; the scope
