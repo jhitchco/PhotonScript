@@ -141,3 +141,19 @@ def test_routes_are_defined_and_included():
     src = (Path(report.__file__).parents[1] / "app.py").read_text(encoding="utf-8")
     assert "app.include_router(_report_router.router)" in src
     assert "from photonscript.scheduler.after_action import run_loop" in src
+
+
+def test_email_is_black_on_white_and_the_page_stays_dark(tmp_path):
+    # 2026-11-30: Gmail dropped the dark background, leaving light grey text
+    # on white. The email (SMTP and the desktop bundle) is black on white.
+    rep = _rep(tmp_path)
+    cfg = _cfg(tmp_path, after_action_smtp_user="scope@example.com",
+               after_action_email_to="me@example.com")
+    html_part = aa.email_message(cfg, rep).get_body(("html",)).get_content()
+    bundle = aa.email_bundle(cfg, rep["date"], rep=rep)["html"]
+    for body in (html_part, bundle):
+        assert "background:#ffffff" in body and "color:#000000" in body
+        for dark in aa.DARK.values():
+            assert dark not in body, dark
+    page = aa.page_html(rep)
+    assert "background:#151920" in page and "color:#e2e6ec" in page
