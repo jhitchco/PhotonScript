@@ -97,8 +97,9 @@ fast-forward. The supervisor then waits `PS_UPDATE_VERIFY_S` (90 s) for
 that SHA until a newer one is pushed. deploy.ps1 prints "ROLLED BACK" or
 "REFUSED" from the health `update` field. State: `<data_dir>\update_state.json`.
 Check a pending update on the scope without switching: `photonscript self-update --dry-run`.
-- Claude pushes branches and opens PRs (PS-285, 2026-11-29); only Jeremy merges
-  to main and runs deploy.ps1, which pushes main and updates the scope. Claude
+- Claude pushes branches, opens PRs (PS-285, 2026-11-29) and merges them into
+  main once the tests pass (PS-291, 2026-12-01). Jeremy runs deploy.ps1, which
+  pushes main and updates the scope. Claude
   runs deploy.ps1 only when Jeremy says so in the session (2026-11-30).
 - Scope commit hashes can differ from desktop after rebases - verify by the
   version stamp on the dashboard header, not by hash equality.
@@ -3306,8 +3307,8 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
 - WORKFLOW (2026-11-29): Claude Code sessions run on the home desktop in the
   git checkout `C:\dev\PhotonScript`. One local branch per change, cut from
   `origin/main` and committed by Claude, who pushes the branch and opens a PR
-  (PS-285); Jeremy reviews and merges it into `main` and deploys with
-  `deploy.ps1`. Claude never pushes to `main` itself and deploys only when
+  (PS-285) and, once the tests pass, merges it into `main` itself (PS-291,
+  Jeremy's default since 2026-12-01). Jeremy deploys with `deploy.ps1`. Claude never pushes to `main` itself and deploys only when
   Jeremy says so in the session. The old flow (build in a sandbox `/tmp` copy and
   `cp -rf` it into the mounted `C:\Users\sleep\Claude\PhotonScript`) is retired.
 - DEFAULT BRANCH (2026-11-29): GitHub's default branch is now `main`, with a
