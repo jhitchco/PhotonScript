@@ -23,9 +23,12 @@ every sub shares. So:
   coherent_frac   = of those extras, the share seen as extras in at least
                     `coherence_votes` other subs too (within match_tol_px)
   second_set_frac = extra_frac * (1 - coherent_frac)
-Reject when second_set_frac > second_set (0.10); with too few aligned subs
-for the vote, fall back to v4b's plain rule extra_frac > extra_max (0.22).
-ghost_offset() reports the shift of the second copy (report only).
+Reject when second_set_frac > second_set (0.10) and, PS-292, also over twice
+the group's median second_set_frac (low-star narrowband groups carry faint
+come-and-go extras in every sub); a sub whose ghost shift explains at least
+half its extras keeps the flat 0.10 line. With too few aligned subs for the
+vote, fall back to v4b's plain rule extra_frac > extra_max (0.22).
+ghost_offset() reports the shift of the second copy.
 
 PS-177: every sub is judged inside its own group (filter, exposure,
 binning, readout): each group picks its own reference and runs its own
@@ -76,6 +79,18 @@ class Thresholds:
     # 180 deg, so 272 of 382 NGC 281 subs failed it on 2026-11-21 although
     # their stars were fine. The second-star-set test still needs a match.
     require_registration: bool = True
+    # PS-292: the second-set line is relative to the group too. A sub is
+    # rejected only when its second_set_frac is over second_set AND over
+    # second_set_group x the group's median (aligned subs, coherence vote
+    # run, at least coherence_min_subs of them). Low-star narrowband groups
+    # (RC16 Ha / OIII / SII, 40 to 150 fat stars) carry 15 to 30% faint,
+    # come-and-go extras in every sub, so the flat 0.10 line rejected 37 of
+    # 50 Soul and 91 of 102 Pacman subs on 2026-12-01 with no second copy in
+    # them (the ghost shift explained 2 to 33% of the extras; real ghosts on
+    # the Piggy explain 50 to 90%). A sub whose ghost shift explains at least
+    # ghost_confirm of its extras keeps the flat line: that is a real copy.
+    second_set_group: float = 2.0
+    ghost_confirm: float = 0.5
 
 
 # ------------------------------------------------------------- detection
@@ -372,6 +387,21 @@ def _bad(v) -> bool:
     return v is None or (isinstance(v, float) and math.isnan(v))
 
 
+def second_set_medians(rows: list[dict], thr: Thresholds) -> dict:
+    """PS-292: per group_key, the median second_set_frac (extra_frac x
+    (1 - coherent_frac)) of the aligned, non-reference subs with a coherence
+    vote; only for groups with at least coherence_min_subs of them."""
+    vals: dict = {}
+    for r in rows:
+        if r.get("is_reference") or not r.get("aligned")                 or (r.get("coverage") or 0) < thr.min_coverage:
+            continue
+        ef, cf = r.get("extra_frac"), r.get("coherent_frac")
+        if _bad(ef) or _bad(cf):
+            continue
+        vals.setdefault(group_key(r), []).append(ef * (1.0 - cf))
+    return {k: float(np.median(v)) for k, v in vals.items() if len(v) >= thr.coherence_min_subs}
+
+
 def classify(rows: list[dict], thr: Thresholds | None = None,
              coherence_ok: bool = True) -> None:
     """Set action (keep / reject) and reason on every row (in place).
@@ -380,6 +410,7 @@ def classify(rows: list[dict], thr: Thresholds | None = None,
     for the neighbor medians)."""
     thr = thr or Thresholds()
     neighbor_medians(rows, thr.neighbors)
+    ss_med = second_set_medians(rows, thr) if coherence_ok else {}
     for r in rows:
         why = []
         if not _bad(r.get("nb_stars")) and r["stars"] < thr.low_stars * r["nb_stars"]:
@@ -404,9 +435,17 @@ def classify(rows: list[dict], thr: Thresholds | None = None,
             if coherence_ok and not _bad(cf):
                 ss = ef * (1.0 - cf)
                 r["second_set_frac"] = ss
-                if ss > thr.second_set:
+                lim, med = thr.second_set, ss_med.get(group_key(r))
+                gx = r.get("ghost_explained")
+                ghost = not _bad(gx) and gx >= thr.ghost_confirm
+                if med is not None and not ghost:
+                    lim = max(lim, thr.second_set_group * med)
+                if ss > lim:
                     why.append("second_star_set(%.0f%% of stars off the reference, %.0f%% of those "
-                               "not shared by other subs)" % (100 * ef, 100 * (1 - cf)))
+                               "not shared by other subs%s)" % (
+                                   100 * ef, 100 * (1 - cf),
+                                   ", ghost shift explains %.0f%%" % (100 * gx) if ghost else
+                                   (", group typical %.0f%%" % (100 * med) if med is not None else "")))
             else:
                 r["second_set_frac"] = ef
                 if not _bad(ef) and ef > thr.extra_max:

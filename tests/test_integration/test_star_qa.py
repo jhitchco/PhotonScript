@@ -199,3 +199,55 @@ def test_write_csv_formats(tmp_path):
     head, line = p.read_text().splitlines()[:2]
     assert head.split(",")[:6] == ["file", "night", "filter", "exp", "time", "action"]
     assert "keep" in line
+
+
+# ----------------------------------------------------------- PS-292: group-relative second-set line
+
+def _nb_group(n=12, ss=0.2):
+    # 2026-12-01 Soul / Pacman RC16 narrowband: about 80 fat stars, and every
+    # sub carries 20 to 30% faint extras the other subs do not share
+    return [_row(i, filter="Ha", exp=240.0, stars=80, extra_frac=ss / 0.75,
+                 coherent_frac=0.25) for i in range(n)]
+
+
+def test_low_star_narrowband_group_is_not_all_second_set():
+    rows = _nb_group()
+    q.classify(rows)
+    assert all(r["action"] == "keep" for r in rows), [r["reason"] for r in rows]
+
+
+def test_an_outlier_inside_a_noisy_group_is_still_a_second_set():
+    rows = _nb_group()
+    rows[5].update(extra_frac=0.6, coherent_frac=0.1)          # 0.54, over 2 x 0.2
+    q.classify(rows)
+    assert rows[5]["action"] == "reject" and "group typical 20%" in rows[5]["reason"]
+    assert sum(r["action"] == "reject" for r in rows) == 1
+
+
+def test_a_confirmed_ghost_keeps_the_flat_line():
+    rows = _nb_group()
+    rows[3].update(ghost_explained=0.7)                         # a real shifted copy
+    q.classify(rows)
+    assert rows[3]["action"] == "reject" and "ghost shift explains 70%" in rows[3]["reason"]
+    assert sum(r["action"] == "reject" for r in rows) == 1
+
+
+def test_clean_broadband_group_keeps_the_flat_line():
+    rows = [_row(i) for i in range(12)]                         # ss 0.008, median tiny
+    rows[4].update(extra_frac=0.2, coherent_frac=0.4)           # 0.12 > 0.10
+    q.classify(rows)
+    assert rows[4]["action"] == "reject"
+
+
+def test_small_groups_use_the_flat_line():
+    rows = _nb_group(n=4)                                       # under coherence_min_subs
+    q.classify(rows)
+    assert all(r["action"] == "reject" for r in rows)
+
+
+def test_second_set_reason_has_no_reason_separator():
+    rows = _nb_group()
+    rows[5].update(extra_frac=0.6, coherent_frac=0.1)
+    rows[7].update(ghost_explained=0.7)
+    q.classify(rows)
+    assert ";" not in rows[5]["reason"] and ";" not in rows[7]["reason"]
