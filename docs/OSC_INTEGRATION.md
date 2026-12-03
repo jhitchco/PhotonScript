@@ -31,6 +31,15 @@ Run on the desktop from the repo venv. What it does (code in
    Mono frames are 3x3 median filtered before star detection (raw RC16
    subs otherwise give sep the hot pixels: 2026-10-08 M31, 54 of 63 false
    "second star set" rejects; 77 of 79 kept after the fix).
+   PS-292: the second-set line is relative to the group too: a sub is
+   rejected only over 0.10 AND over twice the group's median (groups of at
+   least 6 aligned subs), unless its ghost shift explains at least half its
+   extras (a real second copy keeps the flat 0.10 line). RC16 narrowband
+   groups (40 to 150 fat stars) carry 15 to 30% faint come-and-go extras in
+   every sub: on 2026-12-01 the flat line rejected Soul 37 of 50 and Pacman
+   91 of 102 with the ghost shift explaining only 2 to 33%; re-run with the
+   group line, Soul rejects 13 of 50 and Pacman 28 of 102 (small groups of
+   under 6 subs still use the v4b fallback, extras over 22%).
 3. **Calibration match** (`calib.py`): bias / darks on camera, gain, offset,
    binning, temperature and readout mode (PS-128); a missing dark length
    uses the most plentiful dark length with optimizeDarks (scaling);

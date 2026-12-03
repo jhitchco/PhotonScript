@@ -7,6 +7,22 @@ from photonscript.shared import fileops
 from photonscript.shared import ledger as L
 
 
+def _real_replace(src, dst):
+    # PS-292: the real move can itself be held for a moment by the scanner
+    # on a busy machine (2026-12-01 full suite: replace_retry rightly made a
+    # 5th call). Ride that out here so the call count stays the fake's own.
+    import os
+    import time
+    for k in range(100):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if k == 99:
+                raise
+            time.sleep(0.02)
+
+
 def _flaky(n_fail):
     calls = []
 
@@ -14,8 +30,7 @@ def _flaky(n_fail):
         calls.append((src, dst))
         if len(calls) <= n_fail:
             raise PermissionError(5, "Access is denied")
-        import os
-        os.replace(src, dst)
+        _real_replace(src, dst)
     return replace, calls
 
 
