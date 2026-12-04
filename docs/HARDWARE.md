@@ -269,6 +269,16 @@ OAG test, piggyback fallback; record first calibration + typical RMS here:
 ### 3. NINA install  [ANSWERED 2026-07-08 from NINA log]
 - NINA 3.2.0.9001 · profile "RC16"
 - Plugins seen: Ground Station (Pushover), Hocus Focus (auto-updates)
+- Autofocus timeout (PS-293): Hocus Focus has its OWN AutoFocusTimeoutSeconds
+  under its plugin settings (GUID 0f1d10b6-d306-4168-b751-d454cbac9670) in
+  the profile file. NINA's FocuserSettings-AutoFocusTimeoutSeconds (900)
+  does not apply to it. The key was unset, so Hocus used its 600 s default,
+  and the 2026-11-29 RC16 Ha and SII autofocus runs stopped at "timed out
+  after 00:10:00". Set to 900 in the RC16 profile on 2026-12-04 14:07Z, with
+  NINA closed (backup in C:\astro\cleanup\profile_backups on the scope PC).
+  Not yet proven live: if a long Ha autofocus still logs "timed out after
+  00:10:00", the plugin is not reading the key; set it in the Hocus Focus
+  options screen instead.
 - Mount driver: ASCOM.SoftwareBisque (through TheSky) · FW: ASCOM.OGMAVision
 - Guider: "PHD2_Single" at 127.0.0.1:4400 - connects cleanly
 - Plate solve: L filter, 10s, bin 2x2 (PixelSize 7.52), gain 300, search 30deg,
