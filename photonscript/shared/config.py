@@ -1257,6 +1257,10 @@ class PhotonScriptConfig(BaseSettings):
     guided_auto_arm_when_ready: bool = False  # an automatic arm goes guided
                                  # when the readiness gate is not blocked (an
                                  # explicit manual choice still wins)
+    guider_app: str = "phd2"  # PS-296: NINA #1's guide program: phd2 | metaguide
+                             # | none. Not phd2: no PHD2 launch, audit, self-test
+                             # or calibration slot; per-sub guide state and RMS
+                             # from NINA's guider (shared/guider.py)
     guided_default: bool = True  # PHD2 guiding on by default (2026-07-07): unguided
                                  # 300s at 3248mm lost 30-60% of frames to trailing.
                                  # Guiding enables 600s subs. Set PS_GUIDED_DEFAULT=false

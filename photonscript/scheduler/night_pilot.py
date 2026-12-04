@@ -478,8 +478,10 @@ def decide(cfg, d: dict, ctx: dict) -> dict:
             return out("human", what="reselect the PHD2 guide star",
                        why="non-star lock on a good calibration: the PS-91 "
                            "guard owns that recovery")
-        return out("human", what="look at PHD2",
-                   why="guided night, PHD2 not guiding: NINA's next "
+        from photonscript.shared.guider import label as _glabel
+        gname = _glabel(cfg)   # PS-296: PHD2 or the other guide program
+        return out("human", what=f"look at {gname}",
+                   why=f"guided night, {gname} not guiding: NINA's next "
                        "StartGuiding or a human")
     if fam == "tracking":
         if rig != "rc16":
@@ -849,6 +851,10 @@ class PilotIO:
                        int(getattr(cfg, "phd2_port", 4400)), timeout=8.0)
 
     async def phd2_state(self, cfg) -> str | None:
+        from photonscript.shared.guider import uses_phd2
+        if not uses_phd2(cfg):   # PS-296: no PHD2 to ask
+            return None
+
         def _read():
             with self._rpc(cfg) as c:
                 return c.call("get_app_state")

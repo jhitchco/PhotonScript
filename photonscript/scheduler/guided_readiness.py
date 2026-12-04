@@ -200,6 +200,9 @@ def build(config, now: datetime | None = None, *, audit: dict | None = "load",
 
     if night is None:
         night = guarded("night", lambda: store.night_of(config, now)) or now.strftime("%Y-%m-%d")
+    from photonscript.shared.guider import uses_phd2
+    if not uses_phd2(config):   # PS-296: another guide program
+        return _build_other(config, now, night, guided, commission, problems, guarded)
     if audit == "load":
         from photonscript.scheduler import phd2_audit as pa
         audit = guarded("PHD2 audit", lambda: pa.load_latest(config))
@@ -415,6 +418,58 @@ def build(config, now: datetime | None = None, *, audit: dict | None = "load",
             "sources": {"phd2_audit": (audit or {}).get("t_utc"),
                         "calibration": ((cal or {}).get("record") or {}).get("t_utc")},
             "problems": problems}
+
+
+def _build_other(config, now: datetime, night: str, guided, commission,
+                 problems: list, guarded) -> dict:
+    """PS-296: guider_app is not PHD2. None of the PHD2 records apply (audit,
+    camera, dark library, self-test, calibration): the gate is the
+    commissioning test with this guide program (its own record key, e.g.
+    "metaguide"). Not commissioned = one blocker; the first guided night
+    (an Arm (Guiding), or guided_trial_night) runs the test."""
+    from photonscript.shared.guider import commission_key, guider_app, label
+    app, name = guider_app(config), label(config)
+    key = commission_key(config)
+    items = [_item(1, "guider_app", INFO, "Guide program", f"{name} (guider_app {app})",
+                   "PHD2 checks are off; NINA #1 drives the guider. Back to PHD2: "
+                   "guider_app phd2 (System page).", "PhotonScript")]
+    if app == "none":
+        items.append(_item(2, "guider_app_none", BLOCKER, "Guide program", "none",
+                           "guider_app is none: no guided nights. Set it to the program "
+                           "NINA #1's guider uses (System page).", "PhotonScript"))
+    if commission == "load":
+        from photonscript.scheduler import guided_commission as gc
+        commission = guarded("commissioning", lambda: gc.status(config, night, key), {})
+    commission = commission or {}
+    if app != "none" and commission.get("needed"):
+        items.append(_item(95, "commission", BLOCKER,
+                           f"Guided commissioning test with {name}",
+                           commission.get("text") or f"{name} has never guided a night",
+                           "Run one guided night: Arm (Guiding) on the dashboard, or set "
+                           f"guided_trial_night = {night} (System page). The test judges "
+                           "the first guided subs and keeps guiding only if they pass.",
+                           "dashboard"))
+    trial = _trial(config, night)
+    if guided is None:
+        guided = bool(getattr(config, "guided_default", True)) or trial
+    if not guided:
+        items.append(_item(99, "mode", INFO, "Tonight's guiding mode", "unguided",
+                           "Arm (Guiding) on the dashboard, or set guided_trial_night "
+                           f"= {night} (System page) for a one-night guided trial.",
+                           "dashboard"))
+    items.sort(key=lambda i: (i["order"], LEVEL_RANK.get(i["level"], 9)))
+    blockers = [i for i in items if i["level"] == BLOCKER]
+    status = "blocked" if blockers else "ready"
+    return {"t_utc": store.iso_z(now), "night": night, "status": status,
+            "ready": status != "blocked", "trial": trial, "guided": bool(guided),
+            "line": _line(status, blockers, [], trial),
+            "items": items, "counts": {lv: sum(1 for i in items if i["level"] == lv)
+                                       for lv in (BLOCKER, AUTO, ADVICE, INFO)},
+            "fast_path": None,
+            "camera": {"id": key, "name": name, "detected": None, "expected": None,
+                       "swap_pending": False, "changed_utc": None, "previous": None},
+            "commission": commission, "guider_app": app,
+            "sources": {}, "problems": problems}
 
 
 def _calibration_items(config, cal: dict, changed: datetime | None,

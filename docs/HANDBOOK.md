@@ -3169,6 +3169,24 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `stale_flat_filters` now counts a short set too
   (`calibration_flats_short_owed`). The Piggy companion already waited for
   the roof at dawn (WAIT_SAFE_FOR_OSC_FLATS).
+- 2026-12-04 (off PHD2, PS-296): the OAG guide star kept getting lost (11-08:
+  55 % of PHD2 frames dropped, 913 as low SNR, median SNR 7.5) and the pulse
+  self-test failed (11-16: pulses moved the star 0.00x). Jeremy: "no thank
+  you on PHD", try MetaGuide (PS-295). `guider_app` (phd2 default |
+  metaguide | none, System page, shared/guider.py) names NINA #1's guide
+  program. Not phd2: the agent opens no PHD2 connection (no guard,
+  calibration manager, audit, tuner, viability or pulse-refusal watch) and
+  takes each sub's guide_state and RMS from ninaAPI /equipment/guider/info
+  (median of the polled RMS inside the exposure); no PHD2 launch
+  (observatory-apps.ps1), no PHD2 in the apps check or preflight, no
+  self-test or calibration slot, no PHD2 audit at arm; a guided arm pages
+  when NINA's guider name does not match. The guided readiness gate is then
+  one item, the commissioning test keyed by the program ("metaguide"): run
+  one guided night (Arm (Guiding) or guided_trial_night) and a pass makes
+  it ready. NINA's StartGuiding / Dither / StopGuiding and the armer's
+  guiding watchdog were already guider-neutral. Changing guider_app needs
+  an agent restart (a deploy). Still PHD2-only: the Guiding tab, PHD2 log
+  analysis and the morning guide-log figures.
 - 2026-10-12 (moon rule, wrong night): from 18:02 local the planner logged
   "Skipping Andromeda Galaxy tonight: broadband-only and the moon defers
   broadband" on a BB night with a 7 % moon (17:57 still planned M31 then the

@@ -626,6 +626,9 @@ def _selftest_script(cfg) -> str | None:
     """PS-92: the pulse self-test script path when the slots are enabled."""
     if not getattr(cfg, "phd2_selftest_enabled", False):
         return None
+    from photonscript.shared.guider import uses_phd2
+    if not uses_phd2(cfg):   # PS-296: the self-test drives PHD2
+        return None
     return str(getattr(cfg, "phd2_selftest_script", "") or "") or None
 
 

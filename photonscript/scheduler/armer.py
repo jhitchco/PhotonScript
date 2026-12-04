@@ -68,6 +68,9 @@ from pathlib import Path
 import httpx
 
 from photonscript.scheduler.guiding_alerts import GuidingAlertGate
+from photonscript.shared.guider import label as guider_label
+from photonscript.shared.guider import name_matches as guider_name_matches
+from photonscript.shared.guider import uses_phd2
 from photonscript.shared.pushover import notify, record
 
 logger = logging.getLogger(__name__)
@@ -859,7 +862,8 @@ class Armer:
         self._start_nina2_mount_check("arm")
         # PS-89: audit PHD2's settings against the desired state now that the
         # equipment is connected. In the background: it never blocks the arm.
-        if self._use_guiding() and getattr(self.config, "phd2_audit_enabled", True):
+        if (self._use_guiding() and getattr(self.config, "phd2_audit_enabled", True)
+                and uses_phd2(self.config)):   # PS-296
             self._audit_task = asyncio.create_task(self._phd2_audit_at_arm())
         # PS-104: read-only TheSky / TPoint audit (no push, report only)
         if getattr(self.config, "thesky_audit_enabled", True):
@@ -942,11 +946,20 @@ class Armer:
         self._persist()
         direct = is_direct_guider(self.guider_name)
         if self._use_guiding():
+            app = guider_label(self.config)
             if direct:
                 await notify(self.config,
                              "Armed GUIDED but NINA's guider is Direct Guider: "
-                             "StartGuiding (PHD2) will fail tonight. Switch "
-                             "NINA's guider back to PHD2, or re-arm unguided.",
+                             f"StartGuiding ({app}) will fail tonight. Switch "
+                             f"NINA's guider back to {app}, or re-arm unguided.",
+                             title="PhotonScript guider", priority=1, kind="act")
+            elif guider_name_matches(self.config, self.guider_name) is False:
+                # PS-296: guider_app says one program, NINA drives another
+                await notify(self.config,
+                             f"Armed GUIDED with guider_app {app}, but NINA's "
+                             f"guider is {self.guider_name}. Switch NINA #1's "
+                             f"guider to {app} (Options > Equipment > Guider) or "
+                             "set guider_app to match (System page).",
                              title="PhotonScript guider", priority=1, kind="act")
         elif getattr(self.config, "unguided_dither", False) and not direct:
             await notify(self.config,
@@ -2662,7 +2675,8 @@ class Armer:
                     _pc.set_request(self.config, "guider_commission")
             except Exception as e:  # noqa: BLE001 - never fail a dispatch over it
                 logger.warning("guider commissioning calibration request: %s", e)
-        cal_field = self._calibration_slot(targets, now) if use_guiding else None
+        cal_field = (self._calibration_slot(targets, now)   # PS-296: PHD2 only
+                     if use_guiding and uses_phd2(self.config) else None)
         u_dither = self._unguided_dither()   # PS-66: Direct Guider dithers
         content = generate_nina_json(seq, cal_field=cal_field,
                                      unguided_dither=u_dither)

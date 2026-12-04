@@ -77,6 +77,12 @@ def _f(cfg, key, default) -> float:
     return float(default) if v is None else v
 
 
+def _app(config) -> str:
+    """PS-296: the guide program's name for verdicts."""
+    from photonscript.shared.guider import label
+    return label(config)
+
+
 def own_mode(config) -> str:
     m = str(getattr(config, "guided_commission_mode", "advise") or "advise").strip().lower()
     return m if m in MODES else "advise"
@@ -135,7 +141,12 @@ def _save_record(config, d: dict) -> None:
 
 def current_camera(config) -> str | None:
     """The guide camera id of the newest PHD2 audit (PS-190), else the one
-    the readiness gate saw last."""
+    the readiness gate saw last. PS-296: another guide program (guider_app)
+    keys the record by the program itself ("metaguide")."""
+    from photonscript.shared.guider import commission_key
+    key = commission_key(config)
+    if key:
+        return key
     try:
         from photonscript.scheduler import phd2_audit as pa
         cam = (pa.load_latest(config) or {}).get("camera") or {}
@@ -319,7 +330,7 @@ def judge(config, subs: list[dict], now: datetime, since: datetime | None = None
     if gsec >= tmin * 60.0 - 1e-6 and len(g) >= nmin:
         frac = len(g) / len(rows)
         if frac < frac_min:
-            out.update(verdict="fail", why=f"PHD2 guided only {len(g)} of {len(rows)} RC16 "
+            out.update(verdict="fail", why=f"{_app(config)} guided only {len(g)} of {len(rows)} RC16 "
                        f"subs (need {frac_min:.0%})")
         elif out["rms_arcsec"] > rms_max:
             out.update(verdict="fail", why=f"median guide RMS {out['rms_arcsec']:g}\" over "
@@ -332,7 +343,7 @@ def judge(config, subs: list[dict], now: datetime, since: datetime | None = None
     if (now - first).total_seconds() > timeout * 60.0:
         out.update(verdict="fail", why=f"only {len(g)} guided RC16 sub(s), "
                    f"{out['guided_min']:g} min, in {timeout:g} min since the first light: "
-                   "PHD2 is not guiding")
+                   f"{_app(config)} is not guiding")
         return out
     out["why"] = (f"{out['guided_min']:g} of {tmin:g} min guided ({len(g)} of at least "
                   f"{nmin} subs)")

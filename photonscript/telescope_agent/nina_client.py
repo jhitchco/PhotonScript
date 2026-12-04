@@ -131,6 +131,10 @@ class NinaClient:
             info["Tracking"] = info.get("TrackingEnabled", False)  # v2 name
         return info
 
+    async def get_guider_info(self) -> dict:
+        """PS-296: NINA's guider (State, RMSError, Name, Connected)."""
+        return _unwrap(await self._get("/equipment/guider/info"))
+
     async def unpark_mount(self) -> dict:
         """ninaAPI GET /equipment/mount/unpark (NINA #1 owns the mount's
         ASCOM link). Used only by tpoint-autocal --unpark."""
