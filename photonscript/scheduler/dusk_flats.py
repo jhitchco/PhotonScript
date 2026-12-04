@@ -23,7 +23,8 @@ a decision row (kind auto_arm, action dusk_flats) in tonight's events:
            stop, so dusk flats never block the night's dispatch, an arm or a
            TPoint run.
   gates    auto_dusk_flats; flats_when (dawn = never at dusk); something
-           stale (RC16 filters: stale_flat_filters; Piggy-600: the owed OSC
+           stale (RC16 filters: stale_flat_filters, PS-294: a short newest
+           set counts, as in the owed report; Piggy-600: the owed OSC
            set; 2026-10-24: RC16 narrowband only with dusk_flats_narrowband,
            else it stays owed for the dawn: "dawn_only" when nothing else
            is); armer not RUNNING / PAUSED / WATCHING; no capture job on

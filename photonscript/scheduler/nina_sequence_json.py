@@ -3098,8 +3098,15 @@ def dawn_flats_block(cfg, flat_filters, now=None):
     if not rc and not pb:
         return None
     n = int(getattr(cfg, "flat_count", 15))
+    # PS-294: wait for a closed roof (see below) and unpark first: after a
+    # night that ended unsafe the mount is parked (harmless when imaging
+    # left it unparked); inside the safety-gated block, so never under a
+    # closed roof
+    wait_roof = bool(rc) and bool(getattr(cfg, "dawn_flats_wait_for_roof", True))
     items = [_pushover("Flats", "imaging done: dawn sky flats by sun altitude: "
                        + fp.describe(cfg, plan))]
+    if wait_roof:
+        items.append(_unpark())
     pt = plan["pointing"]
     items += [_slew_alt_az_exact(pt["alt"], pt["az"]), _set_tracking(5)]
     for sl in rc:
@@ -3111,11 +3118,27 @@ def dawn_flats_block(cfg, flat_filters, now=None):
     he = fp.to_local(cfg, plan["hard_end"])
     # LoopCondition(1): a container under a SafetyMonitorCondition REPEATS
     # while safe (PS-77)
-    return _seq_container(
+    flats = _seq_container(
         f"DAWN_SKY_FLATS (until {he:%H:%M}; skipped if unsafe: closed roof "
         "makes junk flats)", items,
         conditions=[_safety_condition(), _loop_once(),
                     _time_condition_at(he.hour, he.minute)])
+    if not wait_roof:
+        return flats
+    # PS-294: a night that ends under a closed roof used to reach this block
+    # unsafe and skip it, so a roof that opened at dawn got no RC16 flats
+    # (2026-12-02 / 12-03). Wait for the roof first, polled like the dusk
+    # flats, bounded by the plan's end (a slot whose window passed is skipped
+    # by its own stop); the armer holds its paused-at-dawn shutdown as long.
+    from photonscript.scheduler.calibration import WAIT_SAFE_STEP_S
+    we = fp.to_local(cfg, plan.get("end") or plan["hard_end"])
+    wait = _seq_container(
+        f"WAIT_SAFE_FOR_DAWN_FLATS (until {we:%H:%M})",
+        [_wait_for_timespan(WAIT_SAFE_STEP_S)],
+        conditions=[_make_typed("NINA.Sequencer.Conditions.LoopWhileUnsafe, "
+                                "NINA.Sequencer"),
+                    _time_condition_at(we.hour, we.minute)])
+    return _seq_container("DAWN_FLATS_WHEN_ROOF_OPEN", [wait, flats])
 
 
 def generate_nina_json(sequence: NinaSequenceFile,

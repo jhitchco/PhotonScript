@@ -116,6 +116,11 @@ class PhotonScriptConfig(BaseSettings):
     # 3 min, never past sunrise + flats_dawn_end_after_sunrise_min + 3 (it was
     # nautical dawn + 5 + this, capped at sunrise); this value only sets the
     # rule for a morning without a sunrise.
+    dawn_flats_wait_for_roof: bool = True  # PS-294: a night that ends under
+    # a closed roof keeps the RC16's dawn flats waiting for it (bounded by
+    # the dawn flat plan's end) instead of skipping them, and the armer holds
+    # its paused-at-dawn shutdown to the same time, so a roof that opens at
+    # dawn still gets flats. Off = the old skip and shut down at dawn + 30.
     dawn_flat_attempts: int = 4  # 2026-10-24: tries per dawn SkyFlat set (both
     # rigs). Every clear dawn since 09-07 (10-08, 10-13, 10-15) each set ran once
     # from ND+5 (OSC ND+20), found the sky "too dim" at the 30 s cap and gave up
@@ -604,6 +609,9 @@ class PhotonScriptConfig(BaseSettings):
                                  # (every stale filter while no lights are logged)
     calibration_dawn_flat_extra_max: int = 3  # dawn: at most this many owed
                                  # filters on top of tonight's per morning
+    calibration_flats_short_owed: bool = True  # PS-294: a newest flat set
+                                 # short of flat_count is reshot (dusk flats,
+                                 # dawn extras), as the owed report counts it
     calibration_flats_reset: str = ""  # optics change: "rc16:YYYY-MM-DD,
                                  # piggyback:YYYY-MM-DD" (a bare date = both rigs);
                                  # flats older than it are owed (camera rotated,

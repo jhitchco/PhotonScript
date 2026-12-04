@@ -97,9 +97,11 @@ def test_rc16_dawn_block_follows_the_plan(sky):
     kinds = [_short(d["$type"]) for d in items]
     # pointed at the flat spot opposite the (morning, east) sun at once,
     # tracking off, then each set at its own start
-    # PS-212: NINA's push item is an Annotation unless nina_pushover_items
-    assert kinds[:3] == ["Annotation", "SlewScopeToAltAz", "SetTracking"]
-    slew = items[1]["Coordinates"]
+    # PS-212: NINA's push item is an Annotation unless nina_pushover_items;
+    # PS-294: unpark first (parked after a night that ended unsafe)
+    assert kinds[:4] == ["Annotation", "UnparkScope", "SlewScopeToAltAz",
+                         "SetTracking"]
+    slew = items[2]["Coordinates"]
     assert slew["AltDegrees"] == 75 and slew["AzDegrees"] == 285
     sets = [d for d in _walk(block) if d.get("$type", "").startswith(_SKYFLAT)]
     # the brightening sky: Ha (needs less light than OIII here) first

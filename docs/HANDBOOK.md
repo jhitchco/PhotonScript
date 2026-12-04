@@ -3154,6 +3154,21 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   and the shutdown now stops NINA #2 as well. `/api/arm` shows
   `shutdown_due_utc`. Note the "last sub 12:17:45Z" first blamed on the
   piggyback was an RC16 OIII sub.
+- 2026-12-02 / 12-03 (no RC16 flats with the roof closed, PS-294): Jeremy's
+  rule is "flats whenever the roof is open", never a flats session to
+  schedule. Two gaps. Dawn: a night that ended paused reached the RC16 dawn
+  flat block under a closed roof and skipped it, and the armer's
+  paused-at-dawn shutdown ran at astro dawn + 30 (06:04), before the first
+  RC16 window (06:20). Now the block waits for the roof
+  (WAIT_SAFE_FOR_DAWN_FLATS, bounded by the dawn plan's end), unparks before
+  its slew, and the armer holds the paused shutdown to `_shutdown_due_at`,
+  handing over to RUNNING if the roof opens (`dawn_flats_wait_for_roof`).
+  Dusk: the reshoots used only the 45 d age while the owed report also counts
+  a short newest set ("newest set has 8 of 15"), so the dusk flats skipped as
+  "nothing stale" with the roof open at sunset (16:44-17:21 local on 12-03).
+  `stale_flat_filters` now counts a short set too
+  (`calibration_flats_short_owed`). The Piggy companion already waited for
+  the roof at dawn (WAIT_SAFE_FOR_OSC_FLATS).
 - 2026-10-12 (moon rule, wrong night): from 18:02 local the planner logged
   "Skipping Andromeda Galaxy tonight: broadband-only and the moon defers
   broadband" on a BB night with a 7 % moon (17:57 still planned M31 then the
