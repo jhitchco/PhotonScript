@@ -342,14 +342,20 @@ async def run_preflight(config, test_push: bool = True) -> dict:
                 "may be slow/down or NINA's Alpaca client timeout is too short."))
 
     # 4. PHD2 (optional — unguided is the default) --------------------------
-    try:
-        with socket.create_connection((config.phd2_host, config.phd2_port), timeout=3):
-            checks.append(_check("PHD2 event server", "pass",
-                                 f"Listening on {config.phd2_host}:{config.phd2_port}"))
-    except OSError:
-        checks.append(_check("PHD2 event server", "warn",
-                             "Not reachable — fine for unguided runs"))
-    checks.append(_audit_check(config))   # PS-89
+    from photonscript.shared.guider import guider_app, label, uses_phd2
+    if not uses_phd2(config):   # PS-296: another guide program, no PHD2
+        checks.append(_check("Guide program", "pass",
+                             f"guider_app {guider_app(config)} ({label(config)}): "
+                             "PHD2 checks off; guiding goes through NINA #1's guider"))
+    else:
+        try:
+            with socket.create_connection((config.phd2_host, config.phd2_port), timeout=3):
+                checks.append(_check("PHD2 event server", "pass",
+                                     f"Listening on {config.phd2_host}:{config.phd2_port}"))
+        except OSError:
+            checks.append(_check("PHD2 event server", "warn",
+                                 "Not reachable — fine for unguided runs"))
+        checks.append(_audit_check(config))   # PS-89
     checks.append(await asyncio.to_thread(_apps_check, config))   # PS-170
 
     # 5. Sequence generation + lint round-trip ------------------------------

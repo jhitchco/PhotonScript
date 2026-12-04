@@ -97,6 +97,11 @@ def _host_port(url: str, default_port: int) -> tuple[str, int]:
     return (p.hostname or "localhost"), int(p.port or default_port)
 
 
+def _uses_phd2(cfg) -> bool:
+    from photonscript.shared.guider import uses_phd2
+    return uses_phd2(cfg)
+
+
 def endpoints(cfg) -> dict:
     """{key: (host, port)} for every app this config uses. NINA #2 only
     when the piggyback rig is enabled."""
@@ -126,17 +131,18 @@ def launch_settings(cfg) -> dict:
         "phd2_exe": str(getattr(cfg, "app_phd2_exe", "")),
         "phd2_port": ep["phd2"][1],
         "phd2_profile_id": int(getattr(cfg, "app_phd2_profile_id", 2)),
+        "phd2_enabled": _uses_phd2(cfg),   # PS-296: launch PHD2 at all?
         "thesky_port": ep["thesky"][1],
     }
 
 
 def expected(cfg, guided: bool) -> list[str]:
     """The apps a night needs: NINA #1, NINA #2 when the piggyback is on,
-    PHD2 on a guided night."""
+    PHD2 on a guided night when it is the guide program (PS-296)."""
     keys = ["nina1"]
     if "nina2" in endpoints(cfg):
         keys.append("nina2")
-    if guided:
+    if guided and _uses_phd2(cfg):
         keys.append("phd2")
     return keys
 

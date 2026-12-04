@@ -163,14 +163,23 @@ class TelescopeAgent:
 
         # Register PHD2 update callback
         self.phd2.on_update(self._on_guiding_update)
-        guard = (getattr(self, "rig", "rc16") == "rc16"
+        # PS-296: with another guide program (guider_app) nothing here may
+        # talk to PHD2: no guard, calibration manager, audit, tuner,
+        # viability check or pulse-refusal watch
+        from photonscript.shared.guider import guider_app, uses_phd2
+        phd2_on = uses_phd2(self.config)
+        if not phd2_on:
+            logger.info("%s agent: guider_app %s, PHD2 subsystems off",
+                        getattr(self, "rig", "?"), guider_app(self.config))
+        guard = (phd2_on and getattr(self, "rig", "rc16") == "rc16"
                  and getattr(self.config, "guard_enabled", True))
         if guard:
             self._guard_setup()
-        self._calmgr_setup()
-        self._audit_setup()
-        self._tuner_setup()
-        self._viability_setup()
+        if phd2_on:
+            self._calmgr_setup()
+            self._audit_setup()
+            self._tuner_setup()
+            self._viability_setup()
 
         # Launch monitoring tasks
         tasks = [
@@ -183,7 +192,7 @@ class TelescopeAgent:
         ]
         if guard:
             tasks.append(asyncio.create_task(self._guard_loop()))
-        if (getattr(self, "rig", "rc16") == "rc16"
+        if (phd2_on and getattr(self, "rig", "rc16") == "rc16"
                 and int(getattr(self.config, "phd2_pulse_refusal_min", 3) or 0) > 0):
             tasks.append(asyncio.create_task(self._pulse_refusal_loop()))  # PS-167
 
@@ -947,6 +956,7 @@ class TelescopeAgent:
 
                 if getattr(self, "rig", "rc16") == "rc16":
                     await self._poll_filter()   # PS-90
+                    await self._poll_nina_guider()   # PS-296
 
                 # Get focuser info
                 focuser = {}
@@ -1037,7 +1047,11 @@ class TelescopeAgent:
     async def _phd2_monitor(self):
         """Connect to PHD2 and monitor guiding events. A shared client (the
         Piggy-600 agent reading the RC16 agent's) is run by its owner: no
-        second connection, scale refresh or event loop here."""
+        second connection, scale refresh or event loop here. PS-296: no
+        PHD2 at all when guider_app is another program."""
+        from photonscript.shared.guider import uses_phd2
+        if not uses_phd2(self.config):
+            return
         if not getattr(self, "_phd2_owned", True):
             logger.info("%s agent: PHD2 read-only through the RC16 agent's "
                         "connection", getattr(self, "rig", "?"))
@@ -1056,6 +1070,44 @@ class TelescopeAgent:
                 await loop_task
             # Reconnect after delay
             await asyncio.sleep(10)
+
+    NINA_GUIDE_KEEP_S = 3 * 3600   # PS-296: NINA guider samples kept
+
+    async def _poll_nina_guider(self) -> None:
+        """PS-296: with a guide program other than PHD2 (guider_app), the
+        guider state and RMS come from NINA's /equipment/guider/info on each
+        poll: state.guiding (the sub's guide_state) and a sample list the
+        per-sub RMS is taken from (shared.guider.window_rms). PHD2: nothing
+        here (its event monitor feeds both). Never raises."""
+        from photonscript.shared.guider import nina_view, uses_phd2
+        if uses_phd2(self.config):
+            return
+        import time as _t
+        try:
+            v = nina_view(await self.nina.get_guider_info())
+        except Exception as e:  # noqa: BLE001
+            logger.debug("NINA guider poll skipped: %s", e)
+            return
+        if not v["readable"]:
+            return
+        from photonscript.shared.models import GuidingMetrics, GuidingState
+        state = GuidingState(v["state"])
+        tot = v["rms_total_arcsec"]
+        self.state.guiding = GuidingMetrics(
+            state=state, rms_ra_arcsec=v["rms_ra_arcsec"],
+            rms_dec_arcsec=v["rms_dec_arcsec"], rms_total_arcsec=tot,
+            units="arcsec" if tot is not None else "px")
+        now = _t.time()
+        samples = getattr(self, "_nina_guide_samples", None)
+        if samples is None:
+            samples = self._nina_guide_samples = []
+        samples.append((now, v["state"], tot))
+        cut = now - self.NINA_GUIDE_KEEP_S
+        while samples and samples[0][0] < cut:
+            samples.pop(0)
+        if v["state"] != getattr(self, "_nina_guide_last", None):
+            self._nina_guide_last = v["state"]
+            self._log_event("guider", "guider", v["state"])
 
     # PS-70: judge guide RMS only on a real window of guide steps (30 steps is
     # about a minute at 2 s exposures), and log the breach at most every 5 min.
@@ -1696,6 +1748,13 @@ class TelescopeAgent:
         try:
             from datetime import timezone
 
+            from photonscript.shared.guider import uses_phd2
+            if not uses_phd2(self.config):   # PS-296: NINA guider samples
+                from photonscript.shared.guider import window_rms as nina_rms
+                t0 = (start.replace(tzinfo=timezone.utc).timestamp()
+                      if start.tzinfo is None else start.timestamp())
+                return nina_rms(getattr(self, "_nina_guide_samples", None),
+                                t0, t0 + float(exp_s or 0))
             from photonscript.telescope_agent.phd2_client import window_rms
             t0 = start.replace(tzinfo=timezone.utc).timestamp()                 if start.tzinfo is None else start.timestamp()
             t1 = t0 + float(exp_s or 0)

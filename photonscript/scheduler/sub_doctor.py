@@ -531,11 +531,18 @@ def diagnose(config, rig: str, window: list[dict], *, subs: list[dict] | None = 
             ev["core_clipped_subs"] = nc
     except Exception:  # noqa: BLE001
         pass
-    phd2 = _phd2_view(states, ctx.get("phd2"))
-    cal = _cal_view(ctx.get("calibration"))
+    # PS-296: another guide program (guider_app): PHD2's live state, guide
+    # log and calibration say nothing; the subs' own guide_state (from
+    # NINA's guider) decides
+    from photonscript.shared.guider import label as _glabel
+    from photonscript.shared.guider import uses_phd2 as _uses_phd2
+    p2 = _uses_phd2(config)
+    gname = _glabel(config)
+    phd2 = _phd2_view(states, ctx.get("phd2") if p2 else None)
+    cal = _cal_view(ctx.get("calibration")) if p2 else None
     armed = ctx.get("armed")
     w_last = sub_window(last)
-    guiding, guiding_why = _guiding(phd2, ctx.get("guide_log"), cal,
+    guiding, guiding_why = _guiding(phd2, ctx.get("guide_log") if p2 else None, cal,
                                     ctx.get("guider_start"),
                                     w_last[1] if w_last else None)
     nonstar = bool(ctx.get("nonstar")) or any(
@@ -644,11 +651,11 @@ def diagnose(config, rig: str, window: list[dict], *, subs: list[dict] | None = 
                 g_ev)
         elif armed == "guided" and not guiding and trailing:
             add("guider_conflict", MEDIUM,
-                f"PHD2 is {phd2['state'] or 'not guiding'} on a GUIDED night while "
+                f"{gname} is {phd2['state'] or 'not guiding'} on a GUIDED night while "
                 f"{label} subs trail (ecc {ev['ecc']})",
-                "Start guiding in PHD2 (or let NINA's next StartGuiding run); if "
-                "PHD2 cannot find a star, check the guide camera and focus.",
-                _action("start_guiding", "start PHD2 guiding"), g_ev)
+                f"Start guiding in {gname} (or let NINA's next StartGuiding run); if "
+                f"{gname} cannot find a star, check the guide camera and focus.",
+                _action("start_guiding", f"start {gname} guiding"), g_ev)
         elif guiding and cal_fail:
             add("guider_conflict", HIGH,
                 f"PHD2 is guiding{cal_txt}{rms_txt} while {label} subs are bad "

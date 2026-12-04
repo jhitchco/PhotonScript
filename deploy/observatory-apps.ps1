@@ -332,6 +332,9 @@ $nina1Port = if ($launch) { [int]$launch.nina1_port } else { 1888 }
 $nina2Port = if ($launch) { [int]$launch.nina2_port } else { 1889 }
 $nina2On = if ($launch) { [bool]$launch.nina2_enabled } else { $true }
 $phd2Port = if ($launch) { [int]$launch.phd2_port } else { 4400 }
+# PS-296: guider_app other than phd2 -> PHD2 is never launched (it would
+# grab the guide camera or a mount connection the other guide program needs)
+$phd2On = if ($launch -and $null -ne $launch.phd2_enabled) { [bool]$launch.phd2_enabled } else { $true }
 $theskyPort = if ($launch) { [int]$launch.thesky_port } else { 3040 }
 
 Write-Log ("run (user {0}, session {1}, scheduled={2}, dry-run={3}, service {4})" -f `
@@ -534,6 +537,8 @@ if ($Start) {
     # PHD2: launch, select the profile, connect camera + mount (fresh driver)
     if ($Only -and $Only -ne "phd2") {
         # -Only another app: PHD2 left as it is
+    } elseif (-not $phd2On) {
+        Add-Step "PHD2 not launched: guider_app is not phd2 (PS-296)"
     } elseif (Test-Port "localhost" $phd2Port) {
         Add-Step ("PHD2 :{0} already answers" -f $phd2Port); $alreadyUp++
     } elseif ($DryRun) {
