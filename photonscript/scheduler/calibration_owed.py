@@ -365,6 +365,28 @@ def optics_moved_filters(config, rig: str = "rc16", *,
     return out
 
 
+def short_flat_filters(config, rig: str = "rc16") -> set:
+    """PS-294: filters whose newest QA-passed flat set is short of the
+    rig's flat count (the owed reason "newest set has N of M"). The dusk
+    and dawn reshoots used only the 45 d age, so on 2026-12-03 the RC16's
+    B / G / R / Ha sets (8, 6, 5, 12 of 15, 40-41 d) stayed owed in the
+    report while the dusk flats skipped as "nothing stale" with the roof
+    open at sunset."""
+    from photonscript.scheduler import calibration_qa as cq
+    from photonscript.scheduler.calibration import dark_epoch
+    need = int(getattr(config, "flat_count", 15) if rig == "rc16"
+               else getattr(config, "piggyback_flat_count", 25))
+    view = cq.rig_view(config, rig)
+    ep = dark_epoch(config, rig)
+    store = cq.load_store(config, rig)
+    out = set()
+    for f, by_date in (_flat_sessions(config, view, rig, store, ep) or {}).items():
+        # 0 = no count known (a session holds at least one frame): not short
+        if by_date and 0 < by_date[max(by_date)] < need:
+            out.add(f)
+    return out
+
+
 def _dark_newest(store: dict, b: dict, default_ro=None, since=None) -> dict:
     """PS-160: newest QA-passed dark matching a bucket and the sensor
     temperatures (CCD-TEMP) of the matching frames."""

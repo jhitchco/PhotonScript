@@ -622,7 +622,9 @@ def stale_flat_filters(config) -> list[str]:
     PS-160: also stale when older than the rig's optics change
     (calibration_flats_reset); PS-164: or when the lights' focuser position
     / rotator moved past calibration_flats_focus_steps /
-    calibration_flats_rotator_deg from the newest QA-passed set; with calibration_flats_as_used only the
+    calibration_flats_rotator_deg from the newest QA-passed set; PS-294: or
+    when that set is short of flat_count (calibration_flats_short_owed),
+    the same rule the owed report uses; with calibration_flats_as_used only the
     filters the RC16's lights used in the owed lookback (every stale filter
     while no lights are logged); missing sets first, then oldest first."""
     from photonscript.scheduler.calibration_owed import (flats_reset_date,
@@ -643,6 +645,13 @@ def stale_flat_filters(config) -> list[str]:
     except Exception:  # noqa: BLE001 - never block the dawn flats on this
         logger.warning("flats vs focus check unavailable", exc_info=True)
         moved = set()
+    short: set = set()
+    if getattr(config, "calibration_flats_short_owed", True):
+        try:   # PS-294: a short newest set is owed too, as in the report
+            from photonscript.scheduler.calibration_owed import short_flat_filters
+            short = short_flat_filters(config, "rc16")
+        except Exception:  # noqa: BLE001 - never block the flats on this
+            logger.warning("short flat set check unavailable", exc_info=True)
     out = []
     for f in order:
         if used is not None and f not in used:
@@ -650,7 +659,7 @@ def stale_flat_filters(config) -> list[str]:
         b = bb.get(f)
         if (b is None or b.get("age_days", 9999) > STALE_DAYS["FLAT"]
                 or (reset and str(b.get("date") or "") < reset)
-                or f in moved):
+                or f in moved or f in short):
             out.append(f)
     out.sort(key=lambda f: (bb.get(f) is not None,
                             -int((bb.get(f) or {}).get("age_days", 0) or 0),

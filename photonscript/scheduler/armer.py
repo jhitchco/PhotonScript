@@ -2262,6 +2262,44 @@ class Armer:
                   and getattr(cfg, "piggyback_calibrate_on_arm", True))
         return rc16 or pb
 
+    async def _dawn_flats_hold_paused(self, now: datetime) -> bool:
+        """PS-294: paused (roof closed) past astro dawn + 30. True = hold the
+        dawn shutdown this tick. The RC16 End area now waits for the roof
+        before its dawn flats (dawn_flats_wait_for_roof), so while the flat
+        window lasts (_shutdown_due_at) keep NINA running: if the roof opens,
+        hand over to RUNNING, whose dawn branch holds the shutdown for the
+        flats as on a clear night. Before PS-294 the shutdown ran here at
+        once, 16 min before the RC16's first flat window (2026-12-02 and
+        12-03: stopped 06:04, window 06:20). No hold when the armer stopped
+        NINA itself (nothing left running to shoot) or the wait is off."""
+        if (not getattr(self.config, "dawn_flats_wait_for_roof", True)
+                or self._unsafe_stopped):
+            return False
+        try:
+            due = self._shutdown_due_at()
+        except Exception as e:  # noqa: BLE001 - never block the shutdown
+            logger.warning("dawn flat hold: no shutdown time (%s)", e)
+            return False
+        if now >= due:
+            return False
+        safe = await self._is_safe()
+        self._record_safety(safe, now)
+        await self._story("roof", now, safe)
+        if safe is True:
+            self._unsafe_since = self._safe_since = None
+            self._set_state("RUNNING", f"Roof open at dawn: flats, shutdown "
+                                       f"held until {due:%H:%M}Z")
+            await notify(self.config,
+                         "Roof open at dawn: the RC16 dawn flats can run. "
+                         f"Dawn shutdown held until {due:%H:%M}Z.",
+                         title="PhotonScript flats", kind="info")
+            return True
+        hold = (f"Dawn while paused: shutdown held until {due:%H:%M}Z "
+                "in case the roof opens for the dawn flats")
+        if self.detail != hold:
+            self._set_state("PAUSED_UNSAFE", hold)
+        return True
+
     def _morning_twilight(self, plan: dict) -> tuple:
         """(nautical dawn, sunrise) as naive-UTC datetimes for the armed night.
         From the plan when present; plans saved before PS-36 lack them, so
@@ -5175,6 +5213,9 @@ class Armer:
             await self._paused_tick(now)   # PS-64
 
         elif self.state == "PAUSED_UNSAFE":
+            if (now >= self._dawn() + timedelta(minutes=30)
+                    and await self._dawn_flats_hold_paused(now)):
+                return
             if now >= self._dawn() + timedelta(minutes=30):
                 # Do NOT assume the night loop exited: unsafe-at-dawn leaves
                 # NINA wedged in WaitUntilSafe and the End area never runs.
