@@ -3370,8 +3370,13 @@ def generate_nina_json(sequence: NinaSequenceFile,
         start_items += [
             _wait_for_timespan(60),
             _autofocus(),
-            _pushover("Startup", "twilight autofocus complete "
-                      f"(filter {focus_filter.value if focus_filter else '—'}) "
+            # PS-298 (2026-12-05): NINA runs this note whatever the AF did
+            # (RunAutofocus continues on error; the sequencer has no branch
+            # on its result), so it says the attempt ended, never that it
+            # worked. 2026-12-04 printed "complete" after two failed runs.
+            _pushover("Startup", "twilight autofocus attempt ended "
+                      f"(filter {focus_filter.value if focus_filter else '—'}; "
+                      "NINA's log has the result, a failed AF streak pages) "
                       "— holding for the imaging gate"),
         ]
         if selftest:
