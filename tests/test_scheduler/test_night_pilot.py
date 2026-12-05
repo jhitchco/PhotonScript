@@ -831,14 +831,42 @@ def test_clouds_annotate_only(tmp_path):
     assert len(ann) == 1 and "roof safety owns clouds" in ann[0]["detail"]
 
 
-def test_focuser_dead_pushes_human_once(tmp_path):
+def test_focuser_dead_pushes_human_once(tmp_path, monkeypatch):
+    """PS-299: the pilot first has focuser_reconnect reconnect the flaky
+    driver; a human push only when it cannot (here: the nightly count is
+    used up), and it says reconnect / driver, never USB / hardware."""
+    from photonscript.scheduler import focuser_reconnect
+
+    async def skipped(*a, **k):
+        return {"action": "skipped", "detail": "reconnected 3 time(s) tonight (max 3)"}
+    monkeypatch.setattr(focuser_reconnect, "force", skipped)
     cfg = _cfg(tmp_path)
     armer, io = FakeArmer(), FakeIO(cfg)
     for hm in ("04:23", "04:30"):
         _diag(cfg, hm, "focuser", "check_focuser", focpos_zero_subs=3)
         _tick(cfg, armer, io, hm)
     assert armer.calls == [] and len(io.pushes) == 1
-    assert io.pushes[0][1].startswith("Night pilot: needs a human: check the focuser")
+    assert io.pushes[0][1].startswith("Night pilot: needs a human: reconnect the focuser")
+    assert "not a hardware fault" in io.pushes[0][1] and "USB" not in io.pushes[0][1]
+
+
+def test_focuser_verdict_reconnects_instead_of_paging(tmp_path, monkeypatch):
+    """PS-299: in act a focuser verdict reconnects the focuser driver
+    (focuser_reconnect.force sends its own push); no human page."""
+    from photonscript.scheduler import focuser_reconnect
+    calls = []
+
+    async def recovered(cfg, armer, rig, reason, **k):
+        calls.append((rig, reason))
+        return {"action": "recovered", "detail": ""}
+    monkeypatch.setattr(focuser_reconnect, "force", recovered)
+    cfg = _cfg(tmp_path)
+    armer, io = FakeArmer(), FakeIO(cfg)
+    _diag(cfg, "04:23", "focuser", "check_focuser", focpos_zero_subs=3)
+    _tick(cfg, armer, io, "04:23")
+    assert [c[0] for c in calls] == ["rc16"] and io.pushes == []
+    ev = [e for e in npil.load_state(cfg, NIGHT).get("actions", [])]
+    assert ev == []          # not a pilot action with a verify window
 
 
 def test_skip_target_once_and_revert(tmp_path):

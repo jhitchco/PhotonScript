@@ -447,8 +447,9 @@ async def force(cfg, armer, rig: str, reason: str, io=None,
     pilot's focuser verdict from the sub doctor), without this module's
     own stuck detection. Same limits: act mode, armer RUNNING, the nightly
     count, the 15 min spacing and the busy checks. Never raises.
-    {"action": recovered | guard | af_failed | failed | skipped | deferred,
-     "detail"}."""
+    {"action": recovered | guard | af_failed | failed | skipped | deferred |
+     error, "detail"}. failed = the reconnect ran and the focuser did not
+    come back (its own act push); error = this call broke (nothing pushed)."""
     io = io or _guard_io()
     now = now or datetime.utcnow()
     try:
@@ -475,7 +476,7 @@ async def force(cfg, armer, rig: str, reason: str, io=None,
         return {"action": r.get("action"), "detail": r.get("detail") or ""}
     except Exception as e:  # noqa: BLE001
         logger.warning("focuser reconnect force (%s) failed: %s", rig, e)
-        return {"action": "failed", "detail": f"{type(e).__name__}: {e}"}
+        return {"action": "error", "detail": f"{type(e).__name__}: {e}"}
 
 
 async def _why_not(cfg, armer, io, rig, hist, now) -> str | None:
