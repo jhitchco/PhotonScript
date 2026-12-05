@@ -292,6 +292,12 @@ class PhotonScriptConfig(BaseSettings):
     focuser_reconnect_mode: str = "act"
     focuser_reconnect_moving_min: float = 5.0
     focuser_reconnect_wait_s: float = 5.0
+    # PS-299 (2026-12-05): the RC16 EAF driver is flaky (not hardware):
+    # up to this many stuck-focuser reconnects per rig per night (was 1),
+    # and the re-entry af gate / the twilight AF reconnect NINA #1's
+    # focuser before every gated autofocus.
+    focuser_reconnect_max_per_night: int = 3
+    focuser_refresh_before_af: bool = True
     # Stuck-loop detector (2026-10-15, scheduler/stuck_loop.py): a rig that
     # should be imaging saves no light (the 10-14 AF / center / park loop).
     # stuck_loop_mode alert | off; the pilot's action off | advise | act

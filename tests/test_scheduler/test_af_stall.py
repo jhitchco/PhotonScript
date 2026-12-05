@@ -140,15 +140,15 @@ def test_alert_text_names_focuser_counts_and_causes(tmp_path):
     assert msg.startswith("RC16: autofocus did not finish 3 times in a row "
                           "(focuser EAF(MainRC16))")
     assert "Points per run: 1, 1, 1 (a good run has 4+)" in msg
-    assert "not moving" in msg and "position 0" in msg and "clouds" in msg
-    assert msg.index("not moving") < msg.index("clouds")
+    assert "stopped answering" in msg and "position 0" in msg and "clouds" in msg
+    assert msg.index("stopped answering") < msg.index("clouds")
     # moving focuser, no stars: clouds first
     cloudy = [{**r, "positions": [6107, 5997], "points": 2, "hfr_zero": 2}
               for r in streak]
     m2 = af_stall.alert_text(cfg, "piggyback", cloudy,
                              {"Position": 11032, "Name": "EAF"}, 4)
     assert m2.startswith("Piggy-600: autofocus") and "HFR 0 on every point" in m2
-    assert m2.index("clouds") < m2.index("not moving")
+    assert m2.index("clouds") < m2.index("stopped answering")
     assert "\u2014" not in msg + m2
 
 

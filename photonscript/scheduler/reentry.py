@@ -66,6 +66,11 @@ logger = logging.getLogger(__name__)
 
 MODES = ("off", "advise", "af", "on")
 KINDS = ("af", "slew", "center")
+# PS-299: refresh = disconnect and reconnect NINA #1's focuser, then RUN
+# (never a skip); the twilight AF carries it, the af gate does it first
+REFRESH = "refresh"
+REFRESH_SUFFIX = " focuser refresh (re-entry gate)"
+REFRESH_AFTER_CONNECT_S = 3.0
 EXIT_SKIP = 3                 # CLI exit for SKIP; the .cmd turns it into 1
 GATE_TOKEN = "reentry-gate"   # file-name token the lint rule looks for
 GATE_ERROR_BEHAVIOR = 1       # SkipInstructionSetOnError (see nsj)
@@ -121,6 +126,14 @@ def gate_kinds(cfg) -> set:
     if m == "af":
         return {"af"}
     return set(KINDS)          # advise (logs only) and on
+
+
+def refresh_on(cfg) -> bool:
+    """PS-299: reconnect the RC16 focuser before every gated autofocus."""
+    v = getattr(cfg, "focuser_refresh_before_af", True)
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "false", "off", "no", "")
+    return bool(v)
 
 
 def gate_script(cfg) -> str | None:
@@ -499,6 +512,20 @@ class LiveIO:
         return await asyncio.to_thread(newest_light_solve, self.cfg, night,
                                        (ra_deg, dec_deg), now)
 
+    async def disconnect_focuser(self):
+        if not self.base:
+            return None
+        from photonscript.scheduler.night_pause import nina_get
+        return await nina_get(self.base, "/equipment/focuser/disconnect",
+                              timeout=30.0)
+
+    async def connect_focuser(self):
+        if not self.base:
+            return None
+        from photonscript.scheduler.night_pause import nina_get
+        return await nina_get(self.base, "/equipment/focuser/connect",
+                              timeout=60.0)
+
     async def sleep(self, s: float):
         await asyncio.sleep(s)
 
@@ -628,6 +655,59 @@ async def _move_and_verify(io, target: int, clock_sleep) -> tuple[bool, str]:
                    f"the move to {target}")
 
 
+async def refresh_focuser(cfg, io) -> dict | None:
+    """PS-299 (2026-12-05): the RC16 EAF driver is flaky, not the focuser.
+    Jeremy: "you're going to have to disconnect, reconnect it, or otherwise
+    see if it's working ... you should not blame it on a hardware fault".
+    On 2026-12-04 NINA showed the focuser connected and moving while the
+    focuser and camera temperatures had not changed since 17:39 / 17:46,
+    three twilight AF runs found almost no stars, and the 22:55 AF "fit" a
+    nearly flat HFR curve. So before every gated AF (and the twilight AF)
+    NINA #1's focuser is disconnected and connected again, and read back.
+    The AF runs whatever this finds (a failed reconnect is reported, never
+    a skip). None when off or the IO cannot reconnect (test fakes)."""
+    if not refresh_on(cfg):
+        return None
+    disc = getattr(io, "disconnect_focuser", None)
+    conn = getattr(io, "connect_focuser", None)
+    if disc is None or conn is None:
+        return None
+    from photonscript.scheduler.focuser_reconnect import settings as fr_settings
+    before = await io.get("/equipment/focuser/info")
+    before = before if isinstance(before, dict) else {}
+    out = {"before": _num(before.get("Position")),
+           "temp_before": _num(before.get("Temperature"))}
+    errs = []
+    if await disc() is None:
+        errs.append("the disconnect call failed")
+    await io.sleep(fr_settings(cfg)["wait_s"])
+    if await conn() is None:
+        errs.append("the connect call failed")
+    await io.sleep(REFRESH_AFTER_CONNECT_S)
+    after = await io.get("/equipment/focuser/info")
+    after = after if isinstance(after, dict) else {}
+    out.update(after=_num(after.get("Position")),
+               temp_after=_num(after.get("Temperature")),
+               connected=after.get("Connected"))
+    ok = after.get("Connected") is not False and out["after"] is not None
+    out["ok"] = ok
+    b, a = out["before"], out["after"]
+    if not ok:
+        out["line"] = ("focuser reconnect did not read back a connected "
+                       "focuser" + (f" ({'; '.join(errs)})" if errs else "")
+                       + "; the AF runs anyway")
+    else:
+        out["line"] = (f"focuser reconnected (driver refresh): position "
+                       f"{'?' if b is None else int(b)} -> {int(a)}")
+        if b is not None and abs(a - b) > MOVE_TOL_STEPS:
+            out["counter_changed"] = True
+            out["line"] += " (the counter changed; the seed move and AF follow)"
+    if errs and ok:
+        out["line"] += f" ({'; '.join(errs)})"
+    logger.info("reentry: %s", out["line"])
+    return out
+
+
 async def run_gate(cfg, kind: str, label: str = "", filter_name: str = "",
                    ra_hours: float | None = None, dec_deg: float | None = None,
                    io=None, now: datetime | None = None) -> dict:
@@ -640,7 +720,11 @@ async def run_gate(cfg, kind: str, label: str = "", filter_name: str = "",
     out = {"verdict": "RUN", "kind": kind, "label": label, "mode": m,
            "why": ""}
     try:
-        if kind not in KINDS:
+        if kind == REFRESH:
+            r = await refresh_focuser(cfg, io)
+            out["refresh"] = r
+            out["why"] = (r or {}).get("line") or "focuser_refresh_before_af off"
+        elif kind not in KINDS:
             out["why"] = f"unknown gate kind {kind!r}"
         elif m == "off":
             out["why"] = "reentry_optimize off"
@@ -670,6 +754,11 @@ async def run_gate(cfg, kind: str, label: str = "", filter_name: str = "",
 
 
 async def _af_gate(cfg, out: dict, io, now: datetime, filter_name: str):
+    # PS-299: refresh the flaky focuser driver first, so the skip move or
+    # the AF below talks to a live driver
+    r = await refresh_focuser(cfg, io)
+    if r is not None:
+        out["refresh"] = r
     hist = await io.get("/event-history")
     info = await io.get("/equipment/focuser/info")
     info = info if isinstance(info, dict) else {}
@@ -750,6 +839,8 @@ def record(cfg, out: dict, now: datetime) -> None:
                   "skip_center"):
             if out.get(k) is not None:
                 rec[k] = out[k]
+        if isinstance(out.get("refresh"), dict):      # PS-299
+            rec["refresh"] = out["refresh"].get("line")
         append_jsonl(events_path(cfg, night_of(cfg, now)), rec)
     except Exception as e:  # noqa: BLE001
         logger.warning("reentry event not logged: %s", e)

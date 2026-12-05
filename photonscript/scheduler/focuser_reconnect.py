@@ -36,7 +36,10 @@ focuser normally (AF points at different positions), so they are not
 af_stuck.
 
 Action (focuser_reconnect_mode act, night_pilot_mode act, armer RUNNING):
-once per rig per night, never while the camera exposes (fresh read; an
+up to focuser_reconnect_max_per_night (3) per rig per night, 15 min
+apart (PS-299, 2026-12-05: the RC16 EAF driver is flaky, not the
+focuser; the night pilot calls force() on a sub-doctor focuser verdict),
+never while the camera exposes (fresh read; an
 unreadable camera counts as busy), while an autofocus runs, while the
 sequence runs a focus item, or while a calibration capture job or the arm
 recipe runs (retried on the next tick). Disconnects ONLY the focuser
@@ -126,7 +129,16 @@ def settings(cfg) -> dict:
             "min_points": max(1, int(f("af_stall_min_points", 4))),
             "moving_s": max(60.0, f("focuser_reconnect_moving_min", 5.0) * 60),
             "frozen_s": max(300.0, f("frozen_sensor_minutes", 30.0) * 60),
-            "wait_s": max(0.0, f("focuser_reconnect_wait_s", 5.0))}
+            "wait_s": max(0.0, f("focuser_reconnect_wait_s", 5.0)),
+            "max_per_night": max(1, int(f("focuser_reconnect_max_per_night", 3)))}
+
+
+def used(rs: dict) -> int:
+    """Reconnects done on this rig tonight (PS-299: a count, not once)."""
+    n = rs.get("count")
+    if isinstance(n, int):
+        return n
+    return 1 if rs.get("done") else 0
 
 
 def _label(cfg, rig: str) -> str:
@@ -382,8 +394,12 @@ async def _check_rig(cfg, armer, io, st, rig, now, m, state) -> dict:
     from photonscript.scheduler import af_stall
     from photonscript.scheduler.focuser_guard import connected_position
     rs = st["rigs"].setdefault(rig, {})
-    if rs.get("done"):
-        return {"skipped": "reconnected once tonight"}
+    s_max = settings(cfg)["max_per_night"]
+    if used(rs) >= s_max:
+        return {"skipped": f"reconnected {used(rs)} time(s) tonight (max {s_max})"}
+    last = _parse((rs.get("done") or {}).get("t"))
+    if last is not None and (now - last).total_seconds() < 15 * 60:
+        return {"skipped": "reconnected under 15 min ago"}
     info = await io.focuser(cfg, rig)
     if connected_position(info) is None:
         return {"skipped": "focuser not connected / not read"}
@@ -425,6 +441,44 @@ async def _check_rig(cfg, armer, io, st, rig, now, m, state) -> dict:
     return await _reconnect(cfg, armer, io, st, rs, rig, now, signal, reason)
 
 
+async def force(cfg, armer, rig: str, reason: str, io=None,
+                now: datetime | None = None) -> dict:
+    """PS-299: reconnect now on another module's diagnosis (the night
+    pilot's focuser verdict from the sub doctor), without this module's
+    own stuck detection. Same limits: act mode, armer RUNNING, the nightly
+    count, the 15 min spacing and the busy checks. Never raises.
+    {"action": recovered | guard | af_failed | failed | skipped | deferred |
+     error, "detail"}. failed = the reconnect ran and the focuser did not
+    come back (its own act push); error = this call broke (nothing pushed)."""
+    io = io or _guard_io()
+    now = now or datetime.utcnow()
+    try:
+        m = mode(cfg)
+        state = str(getattr(armer, "state", "") or "")
+        if m != "act" or state != "RUNNING":
+            return {"action": "skipped", "detail": f"mode {m}, armer {state or '?'}"}
+        night = _night(cfg, armer, now)
+        st = load_state(cfg, night)
+        rs = st["rigs"].setdefault(rig, {})
+        s_max = settings(cfg)["max_per_night"]
+        if used(rs) >= s_max:
+            return {"action": "skipped",
+                    "detail": f"reconnected {used(rs)} time(s) tonight (max {s_max})"}
+        last = _parse((rs.get("done") or {}).get("t"))
+        if last is not None and (now - last).total_seconds() < 15 * 60:
+            return {"action": "skipped", "detail": "reconnected under 15 min ago"}
+        hist = await io.history(cfg, rig)
+        why_not = await _why_not(cfg, armer, io, rig, hist, now)
+        if why_not:
+            return {"action": "deferred", "detail": why_not}
+        r = await _reconnect(cfg, armer, io, st, rs, rig, now, "pilot", reason)
+        save_state(cfg, st)
+        return {"action": r.get("action"), "detail": r.get("detail") or ""}
+    except Exception as e:  # noqa: BLE001
+        logger.warning("focuser reconnect force (%s) failed: %s", rig, e)
+        return {"action": "error", "detail": f"{type(e).__name__}: {e}"}
+
+
 async def _why_not(cfg, armer, io, rig, hist, now) -> str | None:
     """Why the reconnect must wait (None = go): the camera exposing or
     unreadable, an AF running, a focus / calibration item, a capture job,
@@ -457,7 +511,8 @@ async def _reconnect(cfg, armer, io, st, rs, rig, now, signal, reason) -> dict:
     base_pos = _num(base.get("pos"))
     rec = {"t": _iso(now), "signal": signal, "reason": reason,
            "baseline": base_pos, "baseline_t": base.get("t"), "result": "pending"}
-    rs["done"] = rec           # once per rig per night, whatever happens next
+    rs["count"] = used(rs) + 1   # PS-299: counted before "done" changes
+    rs["done"] = rec           # the newest one, whatever happens next
     save_state(cfg, st)
     logger.warning("focuser reconnect [%s]: %s; disconnecting the focuser", rig, reason)
     _event(cfg, night, rig, "stuck", f"{signal}: {reason}", now)

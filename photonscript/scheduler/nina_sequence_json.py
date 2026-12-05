@@ -1004,6 +1004,26 @@ def _reentry_spec(cfg) -> dict | None:
     return {"script": script, "kinds": kinds} if script else None
 
 
+def _twilight_focuser_refresh(cfg, seed_move: dict) -> dict | None:
+    """PS-299 (2026-12-05): [gate refresh, seed move] in a container of its
+    own before the twilight AF: the service disconnects and reconnects NINA
+    #1's flaky focuser driver, then the seed move and AF talk to a live
+    driver. The refresh gate never answers SKIP. None when the re-entry
+    gate script is not carried tonight or focuser_refresh_before_af is off."""
+    try:
+        from photonscript.scheduler.reentry import (GATE_ERROR_BEHAVIOR, REFRESH,
+                                                    REFRESH_SUFFIX, gate_script,
+                                                    refresh_on, script_args)
+        script = gate_script(cfg)
+        if not script or not refresh_on(cfg):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    g = _external_script(script, script_args(REFRESH, "twilight"))
+    g["ErrorBehavior"] = GATE_ERROR_BEHAVIOR
+    return _seq_container(f"Twilight{REFRESH_SUFFIX}", [g, seed_move])
+
+
 def _reentry_notice(cfg, spec: dict | None) -> list:
     """One Start-area annotation saying what the re-entry gates do tonight
     (or that the script is missing)."""
@@ -3366,7 +3386,9 @@ def generate_nina_json(sequence: NinaSequenceFile,
         focus_filter = af_ft or first_filter
         if focus_filter is not None:
             start_items.append(_switch_filter(focus_filter))
-            start_items.append(_move_focuser(_seed_position(focus_filter)))
+            seed_move = _move_focuser(_seed_position(focus_filter))
+            refresh = _twilight_focuser_refresh(_cfg, seed_move)
+            start_items.append(refresh if refresh is not None else seed_move)
         start_items += [
             _wait_for_timespan(60),
             _autofocus(),

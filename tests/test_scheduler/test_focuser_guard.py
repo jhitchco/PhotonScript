@@ -545,8 +545,13 @@ def test_sub_doctor_ignores_a_reset_after_an_af(tmp_path):
     assert rep["rigs"]["rc16"]["fired"][0]["cause"] != "focuser"
 
 
-def test_night_pilot_focuser_push_folds_into_the_guards(tmp_path):
+def test_night_pilot_focuser_push_folds_into_the_guards(tmp_path, monkeypatch):
+    from photonscript.scheduler import focuser_reconnect
     from photonscript.scheduler import night_pilot as npil
+
+    async def skipped(*a, **k):      # PS-299: no reconnect possible here
+        return {"action": "skipped", "detail": "test"}
+    monkeypatch.setattr(focuser_reconnect, "force", skipped)
     cfg = _cfg(tmp_path)
     io = FakeIO([foc(5674), foc(0)])
     _detect(cfg, io)

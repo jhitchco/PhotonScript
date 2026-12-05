@@ -69,7 +69,12 @@ night_pilot_verify_subs (2) subs of that rig:
                    (medium / high), shortening its subs (shorten_subs, the
                    sub watch's limit_subs) is held. Low confidence: a run
                    event only.
-  focuser          hardware: one push for a human, nothing sent.
+  focuser          PS-299 (2026-12-05): the RC16 EAF driver is flaky, not
+                   the focuser. In act the pilot has focuser_reconnect
+                   disconnect and reconnect it, then autofocus
+                   (focuser_reconnect.force: its nightly count, spacing and
+                   busy checks); a push for a human only when that is not
+                   possible (advise, the count used up) or did not help.
 
 Sub-length ladder (2026-10-25, scheduler/sub_ladder.py; ladder()): not a
 diagnosis but the subs themselves. Per rig: N round accepted subs at a
@@ -460,8 +465,12 @@ def decide(cfg, d: dict, ctx: dict) -> dict:
         return out("annotate", why=f"{d.get('confidence')} confidence: "
                                    "watching only")
     if fam == "focuser":
-        return out("human", what="check the focuser (USB / power), then AF",
-                   why="a focuser problem is hardware: the pilot sends nothing")
+        # PS-299: the EAF driver goes stale (Jeremy, 2026-12-05: "it's not
+        # the focuser ... the driver is flaky"); _handle reconnects it first
+        return out("human", what="reconnect the focuser in NINA (its driver "
+                   "may have stopped answering), then AF",
+                   why="the focuser driver is flaky, not a hardware fault: the "
+                       "pilot reconnects it when it can")
     if fam == "guider_conflict":
         phd2 = str(ctx.get("phd2") or "").strip().lower().replace(" ", "")
         guided = bool(ctx.get("guided"))
@@ -1794,6 +1803,28 @@ async def _handle(cfg, armer, io, st, d, ctx, now, m) -> dict:
             _event(cfg, night, "annotate", f"{_label(cfg, rig)} {d['cause']}: "
                    f"{dec['why']}", now, rig=rig, cause=d["cause"])
         return {"rig": rig, "kind": "annotate", "cause": d["cause"]}
+    if dec["kind"] == "human" and fam == "focuser" and m == "act":
+        # PS-299: reconnect the flaky focuser driver, then AF
+        from photonscript.scheduler import focuser_reconnect
+        r = await focuser_reconnect.force(cfg, armer, rig, _because(d), now=now)
+        act = r.get("action")
+        if act == "deferred":
+            if _note_once(st, f"held|{rig}|focuser_reconnect|"
+                          + re.sub(r"\d+", "#", str(r.get("detail")))):
+                _event(cfg, night, "held", f"focuser reconnect on the "
+                       f"{_label(cfg, rig)} waits: {r.get('detail')}", now,
+                       rig=rig, cause=d["cause"], action="focuser_reconnect")
+            return {"rig": rig, "kind": "held", "action": "focuser_reconnect",
+                    "why": r.get("detail")}
+        if act in ("recovered", "guard", "af_failed", "failed"):
+            # focuser_reconnect sent its own push (info on success, act on
+            # a failure)
+            _event(cfg, night, "focuser_reconnect", f"{_label(cfg, rig)}: "
+                   f"focuser reconnected ({act}) because {_because(d)}", now,
+                   rig=rig, cause=d["cause"], action="focuser_reconnect")
+            return {"rig": rig, "kind": "focuser_reconnect", "result": act,
+                    "cause": d["cause"]}
+        # skipped (count used up, not RUNNING): a human after all
     if dec["kind"] == "human":
         if _note_once(st, f"human|{rig}|{fam}"):
             msg = (f"Night pilot: needs a human: {dec['what']} because "
