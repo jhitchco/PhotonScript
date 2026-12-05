@@ -178,10 +178,14 @@ def test_af_stuck_at_one_position_reconnects_and_autofocuses(tmp_path):
     assert "position reads 5674 (last good 5674)" in io.pushes[0]["msg"]
     ev = [e for e in read_jsonl(events_path(cfg, NIGHT)) if e.get("kind") == fr.KIND]
     assert [e["value"] for e in ev] == ["stuck", "recovered"]
-    # once per rig per night
+    # PS-299: at most focuser_reconnect_max_per_night (3), 15 min apart
     io.calls.clear()
-    out = _run(cfg, io, T("04:30"))
-    assert out["rigs"]["rc16"] == {"skipped": "reconnected once tonight"} and io.calls == []
+    out = _run(cfg, io, T("04:20"))
+    assert out["rigs"]["rc16"] == {"skipped": "reconnected under 15 min ago"} and io.calls == []
+    cfg1 = cfg.model_copy(update={"focuser_reconnect_max_per_night": 1})
+    out = _run(cfg1, io, T("04:30"))
+    assert out["rigs"]["rc16"] == {"skipped": "reconnected 1 time(s) tonight (max 1)"}
+    assert io.calls == []
 
 
 def test_clouds_do_not_trigger(tmp_path):

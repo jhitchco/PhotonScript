@@ -188,7 +188,9 @@ _REENTRY_GUARDS = {"af": "Autofocus.RunAutofocus",
                    # PS-241: the Piggy-600 AF trigger back-off gate
                    "piggy_af": "Autofocus.RunAutofocus",
                    "slew": "Telescope.SlewScopeToRaDec",
-                   "center": "Platesolving.Center"}
+                   "center": "Platesolving.Center",
+                   # PS-299: the twilight focuser refresh (never a SKIP)
+                   "refresh": "Focuser.MoveFocuserAbsolute"}
 _REENTRY_ALLOWED = ("Utility.ExternalScript", "Autofocus.RunAutofocus",
                     "Focuser.MoveFocuserAbsolute", "Telescope.SlewScopeToRaDec",
                     "Platesolving.Center", "Utility.Annotation",

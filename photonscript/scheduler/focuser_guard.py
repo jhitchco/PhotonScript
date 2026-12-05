@@ -835,7 +835,7 @@ async def safe_move(cfg, armer, io, rig: str, target: float, now: datetime) -> t
                     pos is not None and abs(pos - tgt) <= MOVE_TOL_STEPS:
                 return True, f"focuser at {pos:g}"
         return False, (f"focuser read {pos if pos is not None else '?'} after the "
-                       f"move to {tgt} (not moving: dropped off USB?)")
+                       f"move to {tgt} (not moving: driver stale?)")
     except Exception as e:  # noqa: BLE001
         return False, f"move error: {e}"
 

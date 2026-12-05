@@ -3169,6 +3169,21 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `stale_flat_filters` now counts a short set too
   (`calibration_flats_short_owed`). The Piggy companion already waited for
   the roof at dawn (WAIT_SAFE_FOR_OSC_FLATS).
+- 2026-12-05 (focuser driver, PS-299): the RC16 EAF's DRIVER goes stale; the
+  focuser itself is fine. Jeremy: "it's not the focuser ... the driver is
+  flaky ... you should not blame it on a hardware fault ... work around it".
+  12-04: focuser and camera temperatures unchanged from 17:39 / 17:46, three
+  twilight AF runs with almost no stars, a 22:55 AF that "fit" a flat HFR
+  curve, two Center tries that failed every solve (21 of the 40 open
+  minutes), soft subs, and the pilot sent nothing because "a focuser
+  problem is hardware". Now: the re-entry af gate and a twilight refresh
+  gate disconnect and reconnect NINA #1's focuser before every gated AF
+  (`focuser_refresh_before_af`), focuser_reconnect may reconnect up to
+  `focuser_reconnect_max_per_night` (3) times 15 min apart, the pilot calls
+  `focuser_reconnect.force()` on a focuser verdict, and every page says
+  "driver may have stopped answering", never USB / hardware. A reconnect
+  that reads back a changed counter is left to the seed move, the AF and
+  the focuser guard.
 - 2026-12-04 (off PHD2, PS-296): the OAG guide star kept getting lost (11-08:
   55 % of PHD2 frames dropped, 913 as low SNR, median SNR 7.5) and the pulse
   self-test failed (11-16: pulses moved the star 0.00x). Jeremy: "no thank

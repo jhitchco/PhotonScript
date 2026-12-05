@@ -579,7 +579,8 @@ def diagnose(config, rig: str, window: list[dict], *, subs: list[dict] | None = 
         add("focuser", HIGH,
             f"{label} focuser reads position 0 on {fz} of {n_b} bad subs: "
             f"focus unknown{reset_txt}",
-            "Check the focuser USB / power, reconnect it in NINA, then run AF.",
+            "Reconnect the focuser in NINA (its driver may have stopped answering; "
+            "PS-299: not a hardware fault), then run AF.",
             _action("check_focuser", "reconnect the focuser, then run AF"),
             {"focpos_zero_subs": fz, **reset_ev})
     elif stall and soft:
@@ -587,8 +588,9 @@ def diagnose(config, rig: str, window: list[dict], *, subs: list[dict] | None = 
             f"{label} autofocus keeps restarting without finishing "
             f"({stall.get('runs') or stall.get('value')} runs) while subs are "
             f"soft{reset_txt}",
-            "The focuser is not moving or not reporting: check it in NINA "
-            "(position, temperature changing), reconnect, then run AF.",
+            "The focuser driver may have stopped answering (flaky EAF driver, "
+            "not hardware): reconnect it in NINA (position and temperature "
+            "should change), then run AF.",
             _action("check_focuser", "reconnect the focuser, then run AF"),
             {"af_stall": stall, **reset_ev})
     elif reset_live and soft:

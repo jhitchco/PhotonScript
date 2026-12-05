@@ -233,7 +233,10 @@ def causes(streak: list[dict], focuser: dict | None) -> list[str]:
     fpos = _num(f.get("Position"))
     stuck = (fpos == 0 or pos == {0}
              or (len(pos) == 1 and sum(len(r["positions"]) for r in streak) > 1))
-    moving = ("the focuser is not moving (it dropped off USB or froze; "
+    # PS-299 (2026-12-05): the RC16 EAF's driver goes stale; the focuser
+    # itself is fine. Say driver, never hardware / USB.
+    moving = ("the focuser driver may have stopped answering (a flaky EAF "
+              "driver: NINA can show it connected and moving while it is not; "
               + (f"NINA reads position {int(fpos)}" if fpos is not None
                  else "NINA may still show it connected") + ")")
     clouds = ("clouds or a closed roof (no stars measured"
@@ -259,8 +262,9 @@ def alert_text(config, rig: str, streak: list[dict], focuser: dict | None,
             f"{counts} (a good run has {min_points}+), {unfinished} with no "
             f"completed fit; last start {_local_hm(config, streak[-1]['start'])} "
             f"local. Likely cause: {why}. The sequence keeps imaging out of "
-            "focus. Check the focuser in NINA (Equipment > Focuser: move it a "
-            "few steps, reconnect it) and the sky, then rerun autofocus.")
+            "focus. PhotonScript reconnects the focuser before the next gated "
+            "autofocus (PS-299); if AF still fails, reconnect it in NINA "
+            "(Equipment > Focuser) and check the sky.")
 
 
 def summary(streak: list[dict]) -> dict:

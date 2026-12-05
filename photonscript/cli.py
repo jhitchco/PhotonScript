@@ -835,7 +835,8 @@ def guider_commission_plan_cmd(
 def reentry_gate_cmd(
     kind: str = typer.Argument("af", help="af | slew | center | piggy_af "
                                "(PS-241 Piggy-600 AF back-off) | "
-                               "tracking_test (PS-127 once per night)"),
+                               "tracking_test (PS-127 once per night) | "
+                               "refresh (PS-299 focuser reconnect, never a skip)"),
     label: str = typer.Option("", "--label", help="The target"),
     filter_name: str = typer.Option("", "--filter",
                                     help="af: the filter the AF would run in"),
