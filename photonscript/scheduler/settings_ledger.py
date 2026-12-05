@@ -730,6 +730,10 @@ def lint_rules(doc: dict) -> list[str]:
         for w in r.get("when") or []:
             if w not in WHEN:
                 out.append(f"{rid}: unknown when {w}")
+        tp = r.get("transient_paths")
+        if tp is not None and (not isinstance(tp, list)
+                               or not all(isinstance(p, str) and p for p in tp)):
+            out.append(f"{rid}: transient_paths must be a list of paths")
         if "audit_row" in r and (r.get("app") != "phd2"
                                  or not isinstance(r["audit_row"], str)):
             out.append(f"{rid}: audit_row names a PS-89 row and needs app phd2")
@@ -966,6 +970,32 @@ def _c_near_config_abs(r, snap, config, ctx):
     return _c_near_config(r, snap, config, ctx, absolute=True)
 
 
+# PS-297 (2026-12-05): a device reading that sits at another program step's
+# own value. NINA's camera keeps the gain of its LAST exposure; the plate
+# solve exposes at profile.PlateSolveSettings.Gain (300 on the RC16), so a
+# snapshot taken just after a Center read Gain 300 and paged "Settings
+# wrong" on 2026-12-04 while every light sets Gain 200 per exposure.
+TRANSIENT_TEXT = {
+    "profile.PlateSolveSettings.Gain": "the plate-solve gain",
+}
+
+
+def transient_match(r: dict, settings: dict, v) -> str | None:
+    """The note when v (missing the rule's desired value) equals a value at
+    one of the rule's transient_paths: the setting a plate solve (or another
+    step) leaves on the device until the next exposure sets its own. None
+    when it matches none of them."""
+    for p in r.get("transient_paths") or []:
+        tv = resolve(settings, p)
+        if tv is None or isinstance(tv, (dict, list)):
+            continue
+        if _eq(v, tv):
+            what = TRANSIENT_TEXT.get(p, p)
+            return (f"left at {what} ({_g(tv)}) by the last exposure that used it; "
+                    "lights set their own value per exposure (PS-297), so not judged")
+    return None
+
+
 def _c_config_matches_device(r, snap, config, ctx):
     want_v = getattr(config, r.get("config_key", ""), None)
     dev_app = r.get("device_app") or "nina1"
@@ -977,8 +1007,13 @@ def _c_config_matches_device(r, snap, config, ctx):
     v = resolve(s, path)
     if v is None or want_v is None:
         return UNKNOWN, None, _g(want_v), "not read"
-    return (PASS if _eq(v, want_v) else r["severity"]), _g(v), \
-        f"{_g(want_v)} ({r.get('config_key')})", None
+    want_txt = f"{_g(want_v)} ({r.get('config_key')})"
+    if _eq(v, want_v):
+        return PASS, _g(v), want_txt, None
+    tr = transient_match(r, s, v)
+    if tr:
+        return INFO, _g(v), want_txt, tr
+    return r["severity"], _g(v), want_txt, None
 
 
 COMPUTED = {
@@ -1064,7 +1099,10 @@ def evaluate_rule(r: dict, snap: dict, config, ctx: dict | None = None) -> dict:
         return done(UNKNOWN, None, "not read")
     tol = float(r.get("tol", 1e-6))
     if "equals" in r:
-        return done(PASS if _eq(v, r["equals"], tol) else r["severity"], _g(v))
+        if _eq(v, r["equals"], tol):
+            return done(PASS, _g(v))
+        tr = transient_match(r, settings, v)
+        return done(INFO, _g(v), tr) if tr else done(r["severity"], _g(v))
     if "one_of" in r:
         return done(PASS if any(_eq(v, x, tol) for x in r["one_of"]) else r["severity"], _g(v))
     n = _num(v)

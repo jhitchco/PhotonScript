@@ -25,6 +25,12 @@
 #                      (settings_ledger.COMPUTED) | report = true (shown,
 #                      never judged)
 #   tol                equals on numbers: allowed difference (default 1e-6)
+#   transient_paths    optional list of paths (same app) holding a value a
+#                      program step leaves on the device until the next
+#                      exposure sets its own (the plate-solve gain): a miss
+#                      that equals one reads info with a note, never
+#                      fail / warn (PS-297). equals rules and the
+#                      config_matches_device computed rule
 #   when               optional list, all must hold: running (armer
 #                      RUNNING), guiding (PHD2 Guiding), not_guiding,
 #                      tracking (the RC16 mount unparked and tracking)
@@ -119,6 +125,7 @@ rig = "rc16"
 label = "RC16 camera gain"
 path = "devices.camera.Gain"
 equals = 200
+transient_paths = ["profile.PlateSolveSettings.Gain"]
 severity = "fail"
 why = "Every RC16 calibration master (darks, bias, flats) and the PS-117 read noise / e-/ADU constants are at gain 200 HCG; another gain matches no dark."
 fix = "NINA #1 > Equipment > Camera: Gain 200 (and Options > Equipment > Camera default gain 200)."
@@ -453,6 +460,7 @@ rig = "piggyback"
 label = "Piggy-600 camera gain"
 path = "devices.camera.Gain"
 equals = 100
+transient_paths = ["profile.PlateSolveSettings.Gain"]
 severity = "fail"
 why = "The AP26CC masters and the PS-117 constants are at gain 100, offset 256, LCG, 0 C."
 fix = "NINA #2 > Equipment > Camera: Gain 100."
@@ -930,6 +938,7 @@ computed = "config_matches_device"
 config_key = "default_gain"
 device_app = "nina1"
 device_path = "devices.camera.Gain"
+transient_paths = ["profile.PlateSolveSettings.Gain"]
 severity = "warn"
 why = "Subs shot at another gain than PhotonScript plans with match no master."
 fix = "Set NINA #1's camera gain and PS_DEFAULT_GAIN to the same value (200)."
