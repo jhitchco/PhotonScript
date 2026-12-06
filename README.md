@@ -308,7 +308,7 @@ a sequence stop. NINA's own Safety Monitor remains the hard weather backstop.
 | Watch | Trigger | Severity |
 | --- | --- | --- |
 | Consecutive rejects | 3 rejected subs in a row (clouds, dew, focus, tracking) | severe |
-| Cooling | cooler on but sensor >1C off the -10C setpoint | warn |
+| Cooling | cooler on but sensor >1C off the setpoint (0C, `PS_CAMERA_SETPOINT_C`) | warn |
 | Guide RMS | above threshold (guided runs), re-alerts hourly max | warn |
 | Collimation/tilt | corner FWHM spread >0.35 vs frame median (RC16 watch) | warn (daily max) |
 | Heartbeat | "still alive" ping every 30 min at low priority | info |
