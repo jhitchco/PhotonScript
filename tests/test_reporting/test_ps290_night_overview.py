@@ -117,3 +117,24 @@ def test_kept_hours_count_kept_and_borderline_science_only():
         s["_cls"] = c
     pts = no.kept_hours_series(subs, "rc16", t0, t1)
     assert [round(h, 2) for _, h in pts] == [0.0, 1.0, 1.5]
+
+
+def test_ps302_flats_bar_covers_the_flat_exposures_only():
+    """2026-12-05: the Piggy cover closed at the 06:04 park, flats ran near
+    dawn, the cover opened at 12:38; the bar must not span 06:04 to 12:38."""
+    def seg(state, label, a, b):
+        return {"state": state, "label": label,
+                "start": _z(T0 + timedelta(minutes=a)), "end": _z(T0 + timedelta(minutes=b))}
+    segs = [seg("other", "Close Flat Panel Cover", 300, 301),
+            seg("waiting", "Wait", 301, 650),
+            seg("exposing", "Take Exposure", 650, 652),
+            seg("exposing", "Take Exposure", 660, 662),
+            seg("other", "Open Flat Panel Cover", 700, 701),
+            seg("other", "Close Flat Panel Cover", 710, 711)]   # a close with no exposure
+    flats = no.derive_activity(segs)[4]
+    assert flats == [(T0 + timedelta(minutes=650), T0 + timedelta(minutes=662))]
+
+
+def test_ps302_flats_colour_is_not_green():
+    r, g, b = no.ACT["flats"]
+    assert not (g > r and g > b)
