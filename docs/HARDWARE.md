@@ -52,10 +52,19 @@ corner over a 600 s sub, about 39 px over 6 h (registration crops it).
   (SII 9/22 through registration, 2026-07-03)
 - 2026-12-04: moving off PHD2 (guide-star losses on the OAG, PS-295 / PS-296).
   `guider_app` names NINA #1's guide program (phd2 | metaguide | none);
-  MetaGuide trial pending: needs a DirectShow driver for the ASI174MM Mini,
-  NINA #1 Options > Equipment > Guider = MetaGuide, then guider_app
-  metaguide and one guided commissioning night. Record version, setup file
-  path, exposure, calibration and RMS here.
+  2026-12-06 (PS-295): MetaGuide 7.1.0 x64 installed with the ZWO ASI
+  DirectShow driver 3.41.0.0 (installers in
+  C:\astro\installers\ps295_20261205). Setup file
+  C:\Users\jeremy\OneDrive\Documents\MetaGuide\RC16_OAG_ASI174.mg:
+  ASI174MM Mini over DirectShow (960x960), 406 mm f/8 (3248 mm), 5.86 um,
+  ConnectToASCOM on through ASCOM.SoftwareBisque.Telescope (guide rate
+  7.5"/s = 0.4986x), LAN broadcast on port 1277, SecObs 34% (the default:
+  RC16 value unknown). NINA #1 GuiderName = MetaGuide (not connected);
+  PHD2 still installed with its gear disconnected. Not calibrated yet.
+  HAZARD: MetaGuide's ASCOM connect pulse turned tracking ON while TheSky
+  read parked; start it only after unpark. Still owed: guider_app
+  metaguide, calibration, exposure and RMS from one guided commissioning
+  night (record them here).
 - PHD2 installed on scope PC; PS_GUIDED_DEFAULT=true as of 2026-07-07
   (StartGuiding after center, dither every 5, StopGuiding at unsafe/end)
 - GUIDING COMMITTED TO THE OAG (GP678C on the RC16) as of 2026-09-12 — this

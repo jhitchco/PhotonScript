@@ -3169,6 +3169,14 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `stale_flat_filters` now counts a short set too
   (`calibration_flats_short_owed`). The Piggy companion already waited for
   the roof at dawn (WAIT_SAFE_FOR_OSC_FLATS).
+- 2026-12-06 (MetaGuide install, PS-295): MetaGuide sends a short test
+  pulse when it connects to the mount over ASCOM. Through the TheSky driver
+  that pulse turned sidereal tracking ON while TheSky still read parked
+  (mount ledger tracking_on 19:44:56Z; turned off by hand with
+  SetTracking(0,1,0,0), alt about 20" off the stored park). Never start
+  MetaGuide by day with the mount parked: a MetaGuide start step (PS-296)
+  belongs after unpark, and anything that starts it must read mount truth
+  right after it connects.
 - 2026-12-05 (focuser driver, PS-299): the RC16 EAF's DRIVER goes stale; the
   focuser itself is fine. Jeremy: "it's not the focuser ... the driver is
   flaky ... you should not blame it on a hardware fault ... work around it".
