@@ -59,12 +59,16 @@ corner over a 600 s sub, about 39 px over 6 h (registration crops it).
   ASI174MM Mini over DirectShow (960x960), 406 mm f/8 (3248 mm), 5.86 um,
   ConnectToASCOM on through ASCOM.SoftwareBisque.Telescope (guide rate
   7.5"/s = 0.4986x), LAN broadcast on port 1277, SecObs 34% (the default:
-  RC16 value unknown). NINA #1 GuiderName = MetaGuide (not connected);
-  PHD2 still installed with its gear disconnected. Not calibrated yet.
-  HAZARD: MetaGuide's ASCOM connect pulse turned tracking ON while TheSky
-  read parked; start it only after unpark. Still owed: guider_app
-  metaguide, calibration, exposure and RMS from one guided commissioning
-  night (record them here).
+  RC16 value unknown; Jeremy 12-06: keep it). NINA #1 GuiderName =
+  MetaGuide (not connected). 2026-12-06 ~21:20Z: guider_app = metaguide on
+  the scope PC (PS_GUIDER_APP, Jeremy's call) and the apps launcher's
+  phd2_enabled is false, so the morning Apps Start no longer launches PHD2;
+  Jeremy closed PHD2 (still installed). The service read guider_app at
+  start, so its PHD2 subsystems stay loaded until the next restart or
+  deploy (after a dawn shutdown). Not calibrated yet. HAZARD: MetaGuide's
+  ASCOM connect pulse turned tracking ON while TheSky read parked; start it
+  only after unpark. Still owed: calibration, exposure and RMS from one
+  guided commissioning night (record them here).
 - PHD2 installed on scope PC; PS_GUIDED_DEFAULT=true as of 2026-07-07
   (StartGuiding after center, dither every 5, StopGuiding at unsafe/end)
 - GUIDING COMMITTED TO THE OAG (GP678C on the RC16) as of 2026-09-12 — this
