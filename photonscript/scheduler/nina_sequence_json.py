@@ -473,10 +473,19 @@ def _slew(target) -> dict:
         Inherited=True, Coordinates=_coords(target), ErrorBehavior=0, Attempts=2)
 
 
+# PS-300: one Center attempt. Each attempt runs NINA's own plate-solve
+# retries (PlateSolveSettings.NumberOfAttempts, ReattemptDelay, blind
+# failover), so Attempts=2 doubled a failing Center: 21 of 40 open minutes on
+# 2026-12-04 and about 80 of 230 safe minutes on 2026-12-05. A failed Center
+# continues (ErrorBehavior 0) and images on the TPoint + ProTrack pointing.
+CENTER_ATTEMPTS = 1
+
+
 def _center(target) -> dict:
     return _make_typed(
         "NINA.Sequencer.SequenceItem.Platesolving.Center, NINA.Sequencer",
-        Inherited=True, Coordinates=_coords(target), ErrorBehavior=0, Attempts=2)
+        Inherited=True, Coordinates=_coords(target), ErrorBehavior=0,
+        Attempts=CENTER_ATTEMPTS)
 
 
 def _autofocus() -> dict:
