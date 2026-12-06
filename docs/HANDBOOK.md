@@ -3169,6 +3169,15 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `stale_flat_filters` now counts a short set too
   (`calibration_flats_short_owed`). The Piggy companion already waited for
   the roof at dawn (WAIT_SAFE_FOR_OSC_FLATS).
+- 2026-12-06 (failing Center, PS-300): a failing plate solve ate the safe
+  time two nights running. 12-04: 21 of 40 open minutes. 12-05: about 80
+  of 230 safe minutes (Elephant Trunk 18:28 to the 19:02 close, 14 min at
+  21:23, Pacman 22:23 to 22:49, M33 Core P1 22:54 to the 23:03 close).
+  NINA #1 tried 5 solves 30 s apart with blind failover (about 3.3 min per
+  failed solve) and the sequence ran each Center twice. Now every Center
+  runs once (`CENTER_ATTEMPTS`) and falls through to imaging on the TPoint
+  + ProTrack pointing; the settings ledger warns above 3 solve attempts or
+  a 0.25 min reattempt delay. Successful Centers on 12-05 took about 1 min.
 - 2026-12-06 (MetaGuide install, PS-295): MetaGuide sends a short test
   pulse when it connects to the mount over ASCOM. Through the TheSky driver
   that pulse turned sidereal tracking ON while TheSky still read parked

@@ -90,10 +90,21 @@ rig = "rc16"
 label = "NINA #1 plate solve attempts"
 path = "profile.PlateSolveSettings.NumberOfAttempts"
 min = 2
-max = 10
+max = 3
 severity = "warn"
-why = "One attempt gives up on a single cloud; more than 10 burns a target's window."
-fix = "NINA #1 > Options > Plate Solving: Number of attempts 5."
+why = "One attempt gives up on a single cloud; every extra failing attempt costs about 3 minutes (exposure, solve, blind failover, delay). PS-300: 5 attempts per Center ate 21 of 40 open minutes on 2026-12-04."
+fix = "NINA #1 > Options > Plate Solving: Number of attempts 3."
+
+[[rule]]
+id = "nina1_platesolve_reattempt_delay"
+app = "nina1"
+rig = "rc16"
+label = "NINA #1 plate solve reattempt delay (min)"
+path = "profile.PlateSolveSettings.ReattemptDelay"
+max = 0.25
+severity = "warn"
+why = "The delay waits between failed solves inside one Center; 0.5 min x 5 attempts was 2.5 minutes of a failing Center doing nothing (PS-300)."
+fix = "NINA #1 > Options > Plate Solving: Reattempt delay 0.25 min."
 
 [[rule]]
 id = "nina1_platesolve_solver"
