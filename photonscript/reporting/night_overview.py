@@ -61,7 +61,7 @@ TEST_FILL, TEST_TEXT = (214, 213, 205), INK2
 UNNAMED = (236, 235, 230)
 # activity rows (one per rig, under its target row)
 ACT = {"exposing": (200, 221, 243), "autofocus": (98, 80, 214), "centering": (237, 161, 0),
-       "slewing": (237, 161, 0), "flats": (27, 175, 122), "other": (150, 148, 142),
+       "slewing": (237, 161, 0), "flats": (176, 120, 176), "other": (150, 148, 142),
        "waiting": (225, 224, 217), "cooling": (225, 224, 217), "parked": INK}
 ACT_LAYER = ["waiting", "cooling", "exposing", "other", "flats", "centering", "slewing",
              "autofocus", "parked"]          # draw order: quiet first, brief/important on top
@@ -297,20 +297,23 @@ def derive_activity(segs):
             if len(run) >= 3 and focus_cal is None:
                 focus_cal = (ts(run[0]["start"]), ts(run[-1]["end"]), len(run))
             run = []
-    # flats: cover closed (panel on) AND an exposure taken before the cover reopens
-    # (a close with no exposure, e.g. the 04:37 re-arm, is not flats)
-    flats, open_flat, exp_end = [], None, None
+    # flats: exposures taken while the cover is closed (panel on), from the first
+    # to the last of them (a close with no exposure, e.g. the 04:37 re-arm, is not
+    # flats). PS-302: not cover close to cover open, which on 2026-12-05 drew the
+    # Piggy panel closed at the 06:04 park until dawn as 6.5 h of flats.
+    flats, closed, exp_start, exp_end = [], False, None, None
     for sg in segs:
         if sg["label"] == "Close Flat Panel Cover":
-            open_flat, exp_end = ts(sg["start"]), None
-        elif open_flat and sg["state"] == "exposing":
+            closed, exp_start, exp_end = True, None, None
+        elif closed and sg["state"] == "exposing":
+            exp_start = exp_start or ts(sg["start"])
             exp_end = ts(sg["end"])
-        elif open_flat and sg["label"] == "Open Flat Panel Cover":
+        elif closed and sg["label"] == "Open Flat Panel Cover":
             if exp_end:
-                flats.append((open_flat, ts(sg["end"])))
-            open_flat = None
-    if open_flat and exp_end:
-        flats.append((open_flat, exp_end))
+                flats.append((exp_start, exp_end))
+            closed = False
+    if closed and exp_end:
+        flats.append((exp_start, exp_end))
     for a, b in flats:
         blocks.append(("flats", a, b))
     # merge back-to-back long (stuck) autofocus runs
