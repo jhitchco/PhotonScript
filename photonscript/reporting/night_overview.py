@@ -3,7 +3,8 @@
 First drawn by hand for the 2026-11-27 / 11-28 emails; Jeremy (2026-12-01)
 wanted it back in every report. One PNG for the entire night, shared time
 axis (UTC, MST underneath):
-  top band     which target each rig was on (RC16 row, Piggy-600 row) plus an
+  top band     Safety (roof open / closed from the safety history, PS-303), the
+               mount, which target each rig was on (RC16 row, Piggy-600 row) plus an
                activity row per rig from the NINA timeline (autofocus, slew and
                centre, flats, park) and annotated key events; one colour per
                target on both rigs, named in a Targets legend
@@ -70,6 +71,10 @@ MOUNT = {"tracking": (104, 132, 120), "slewing": (237, 161, 0), "parked": INK,
          "offline": (82, 81, 78), "idle": (225, 224, 217)}
 MOUNT_LABEL = {"tracking": "tracking (sidereal)", "parked": "parked", "offline": "parked, disconnected",
                "idle": "stopped"}
+# PS-303: Safety row on top (the shared safety monitor: roof open = safe)
+SAFETY = {"safe": (86, 160, 110), "unsafe": (194, 65, 58), "unknown": (225, 224, 217)}
+SAFETY_LABEL = {"safe": "safe, roof open", "unsafe": "unsafe, roof closed",
+                "unknown": "no safety record"}
 AF_LINE = (214, 212, 230)               # light violet-grey rule at each autofocus
 EVENT_LINE = (150, 148, 142)
 
@@ -274,6 +279,51 @@ def timeline_rows(tl):
     return {row["id"]: row["segments"] for row in tl.get("rows") or []}
 
 
+def safety_segments(tl, t0, t1):
+    """PS-303: (state, start, end) covering [t0, t1] for the Safety row.
+    The timeline's "safety" row holds only the unsafe windows; with the
+    safety history as source (safety_source, or the row's own source on a
+    scope that predates PS-303) the rest of the timeline's span is safe.
+    The Pushover fallback only knows the closed windows, so the rest stays
+    unknown there, as on the dashboard Roof row."""
+    row = next((r for r in tl.get("rows") or [] if r.get("id") == "safety"), None)
+    src = tl.get("safety_source") or (row or {}).get("source")
+    unsafe = sorted((max(ts(sg["start"]), t0), min(ts(sg["end"]), t1))
+                    for sg in (row or {}).get("segments") or [])
+    unsafe = [(a, b) for a, b in unsafe if b > a]
+    lo, hi = t0, t1
+    if src == "history":
+        if tl.get("t0"):
+            lo = max(t0, min(ts(tl["t0"]), t1))
+        if tl.get("t1"):
+            hi = min(t1, max(ts(tl["t1"]), lo))
+    out, t = [], t0
+    for a, b in unsafe:
+        if a > t:
+            out += _known_gap(t, a, lo, hi, src)
+        out.append(("unsafe", max(a, t), b))
+        t = max(t, b)
+    if t1 > t:
+        out += _known_gap(t, t1, lo, hi, src)
+    merged = []
+    for st, a, b in out:
+        if b <= a:
+            continue
+        if merged and merged[-1][0] == st and merged[-1][2] >= a:
+            merged[-1] = (st, merged[-1][1], max(b, merged[-1][2]))
+        else:
+            merged.append((st, a, b))
+    return merged
+
+
+def _known_gap(a, b, lo, hi, src):
+    """A stretch with no unsafe window: safe inside the history's span."""
+    if src != "history":
+        return [("unknown", a, b)]
+    return [("unknown", a, min(b, lo)), ("safe", max(a, lo), min(b, hi)),
+            ("unknown", max(a, hi), b)]
+
+
 def derive_activity(segs):
     """Autofocus, slew/centre, park and flats blocks from one rig's NINA segments."""
     blocks, af_ends, focus_cal, stuck = [], [], None, []
@@ -434,10 +484,11 @@ def render(run, tl, date, out_path, notes=None):
     ROW_H, ROW_GAP, GROUP_GAP = 20, 3, 12
     band_rows = []
     yy = BAND_TOP
-    for key in ("mount", "rc16_t", "rc16_a", "pg_t", "pg_a"):
-        h = {"mount": 18, "rc16_a": 16, "pg_a": 16}.get(key, ROW_H)
+    for key in ("safety", "mount", "rc16_t", "rc16_a", "pg_t", "pg_a"):
+        h = {"safety": 18, "mount": 18, "rc16_a": 16, "pg_a": 16}.get(key, ROW_H)
         band_rows.append((key, yy, yy + h))
-        yy += h + (GROUP_GAP if key in ("rc16_a", "mount") else ROW_GAP)
+        yy += h + (GROUP_GAP if key in ("rc16_a", "mount") else
+                   5 if key == "safety" else ROW_GAP)
     BAND_BOT = yy - ROW_GAP
     def _fw(rig, base):
         vals = [s.get("fwhm_arcsec") for s in subs if s["rig"] == rig and not s.get("test")]
@@ -569,10 +620,10 @@ def render(run, tl, date, out_path, notes=None):
 
     # ---------------------------------------------------------- band
     band = {k: (a, b) for k, a, b in band_rows}
-    labels = {"mount": "Mount", "rc16_t": "RC16 target", "rc16_a": "RC16 activity",
+    labels = {"safety": "Safety", "mount": "Mount", "rc16_t": "RC16 target", "rc16_a": "RC16 activity",
               "pg_t": "Piggy-600 target", "pg_a": "Piggy activity"}
     for k, (a, b) in band.items():
-        is_t = k.endswith("_t") or k == "mount"
+        is_t = k.endswith("_t") or k in ("mount", "safety")
         cv.text(L - 10, (a + b) / 2, labels[k], 13 if is_t else 11, is_t, INK if is_t else MUTED, anchor="rm")
         cv.line(L, b + 1, W - R, b + 1, GRID, 0.6)
 
@@ -653,6 +704,21 @@ def render(run, tl, date, out_path, notes=None):
                 xb = xa + 1.5
             inset = 4 if st in ("other", "waiting", "cooling") else 1   # quiet states thinner
             cv.rect(xa, y0 + inset, xb, y1 - inset, fill=ACT[st])
+
+    # PS-303: safety row, the night's overall status above the mount
+    y0, y1 = band["safety"]
+    for st, a, b in safety_segments(tl, t0, t1):
+        xa, xb = max(X(a), L), min(X(b), W - R)
+        if xb <= xa:
+            continue
+        cv.rect(xa, y0, xb, y1, fill=SAFETY[st])
+        hrs = (b - a).total_seconds() / 3600
+        tcol = INK2 if st == "unknown" else SURF
+        for txt in (f"{SAFETY_LABEL[st]} {hrs:.1f} h", SAFETY_LABEL[st],
+                    SAFETY_LABEL[st].split(",")[0]):
+            if cv.tlen(txt, 10, True) + 10 < xb - xa:
+                cv.text((xa + xb) / 2, (y0 + y1) / 2, txt, 10, True, tcol, anchor="mm")
+                break
 
     # mount row: one state at a time; slews are seconds long, so they get a minimum width
     y0, y1 = band["mount"]

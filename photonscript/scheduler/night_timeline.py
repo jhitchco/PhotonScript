@@ -152,9 +152,11 @@ def timeline(config, date: str, raw: bool = False) -> dict:
         rows.append({"id": rig, "label": label, "segments": _merge(segs),
                      "source": "NINA sequence" if iev else "sub spans only"})
 
+    safety_src = None   # PS-303: no unsafe row + "history" = safe all night
     try:
         from photonscript.shared.safety_history import unsafe_windows
         wins, src = unsafe_windows(config, t0, t1)
+        safety_src = src
         sseg = [{"start": max(a, t0), "end": min(b, t1), "state": "unsafe",
                  "label": None} for a, b in (wins or [])]
         if sseg:
@@ -165,12 +167,13 @@ def timeline(config, date: str, raw: bool = False) -> dict:
 
     if raw:   # tonight_strip(): the same rows with datetimes
         return {"date": date, "ok": True, "t0": t0, "t1": t1, "rows": rows,
-                "subs": spans}
+                "subs": spans, "safety_source": safety_src}
 
     def ser(seg):
         return {"start": _iso(seg["start"]), "end": _iso(seg["end"]),
                 "state": seg["state"], "label": seg.get("label")}
     return {"date": date, "ok": True, "t0": _iso(t0), "t1": _iso(t1),
+            "safety_source": safety_src,
             "rows": [{**r, "segments": [ser(s) for s in r["segments"]]}
                      for r in rows],
             "subs": {rig: [{**s, "start": _iso(s["start"]), "end": _iso(s["end"])}
