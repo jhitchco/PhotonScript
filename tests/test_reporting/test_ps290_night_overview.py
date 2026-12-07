@@ -138,3 +138,49 @@ def test_ps302_flats_bar_covers_the_flat_exposures_only():
 def test_ps302_flats_colour_is_not_green():
     r, g, b = no.ACT["flats"]
     assert not (g > r and g > b)
+
+
+def _safety_tl(src="history", windows=((0, 7), (156, 239)), key=True):
+    def seg(a, b):
+        return {"state": "unsafe", "label": None,
+                "start": _z(T0 + timedelta(minutes=a)), "end": _z(T0 + timedelta(minutes=b))}
+    tl = {"t0": _z(T0 - timedelta(hours=6)), "t1": _z(T0 + timedelta(hours=11, minutes=50)),
+          "rows": []}
+    if windows:
+        tl["rows"].append({"id": "safety", "source": src,
+                           "segments": [seg(a, b) for a, b in windows]})
+    if key:
+        tl["safety_source"] = src
+    return tl
+
+
+def test_ps303_safety_row_unsafe_windows_and_safe_between():
+    """2026-12-06: roof closed to 01:07 and 03:36 to 06:59 UTC, safe between."""
+    t1 = T0 + timedelta(hours=12)
+    segs = no.safety_segments(_safety_tl(), T0, t1)
+    m = lambda k: T0 + timedelta(minutes=k)
+    assert segs == [("unsafe", m(0), m(7)), ("safe", m(7), m(156)),
+                    ("unsafe", m(156), m(239)), ("safe", m(239), m(710)),
+                    ("unknown", m(710), t1)]
+
+
+def test_ps303_no_unsafe_window_is_safe_only_with_the_history():
+    t1 = T0 + timedelta(hours=12)
+    assert no.safety_segments(_safety_tl(windows=()), T0, t1)[0][0] == "safe"
+    # an older scope (no safety_source) with no unsafe window: unknown, not safe
+    assert no.safety_segments(_safety_tl(windows=(), key=False), T0, t1) == [("unknown", T0, t1)]
+    # the Pushover fallback knows only the closed windows
+    states = {st for st, _, _ in no.safety_segments(
+        _safety_tl(src="notifications"), T0, t1)}
+    assert states == {"unsafe", "unknown"}
+
+
+def test_ps303_chart_draws_the_safety_row_on_top(tmp_path):
+    run, tl = _night()
+    tl.update(_safety_tl(windows=((0, 30), (640, 720))))
+    tl["rows"] = _night()[1]["rows"] + _safety_tl(windows=((0, 30), (640, 720)))["rows"]
+    out = tmp_path / "n.png"
+    no.render(run, tl, NIGHT, str(out))
+    im = Image.open(out).convert("RGB")
+    px = {c for _, c in im.getcolors(maxcolors=1 << 24)}
+    assert tuple(no.SAFETY["safe"]) in px and tuple(no.SAFETY["unsafe"]) in px
