@@ -285,7 +285,11 @@ def build_night_plan(config, preconfig_lead_min: int | None = None) -> dict:
                 "detail": "unguided "
                 + "/".join(t.tracking_test_filters or ["L"]) + " ladder "
                 + "/".join(f"{e:g}" for e in t.tracking_test_exposures)
-                + f" s x{t.tracking_test_repeats} in an RC16 gap no goal "
+                + f" s x{t.tracking_test_repeats}"
+                + (f", then {t.tracking_test_exposures[-1]:g} s to the "
+                   "window end" if getattr(t, "tracking_test_fill_s", 0)
+                   and t.tracking_test_exposures else "")
+                + " in an RC16 gap no goal "
                 f"could use (~{(w1 - w0).total_seconds() / 3600:.1f}h window)"})
             cursor = w1
             continue

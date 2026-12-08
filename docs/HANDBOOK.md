@@ -1424,9 +1424,17 @@ the RC16 instead of an idle mount.
   at least 1, the longest length dropped first when 1 each does not fit;
   the fit uses the dusk test's estimate (download per sub, one AF, one
   center, the slew) plus 60 s.
+- Fill (2026-12-06 fix): the ladder alone took 34 min of an 82 min dawn
+  gap, then the night parked with 56 min of dark left. Now, when the rest
+  of the gap holds at least one sub of the longest length plus 60 s, the
+  planner sets `tracking_test_fill_s` and the container shoots that length
+  (300 s L) after the ladder until the handoff or the night's loop end.
+  The TimeCondition guards end it (1 s watchdog); the sub count only bounds
+  it. The dusk / standalone tracking test has no fill. The gap row says
+  `fill`, e.g. "300s L until 12:38Z (~47 min)".
 - Field: `tracking_test.place_fields` on the side of the meridian the
   mount is already on (the previous target's hour angle; west at the start
-  of the night), never crossing it during the ladder, 35 deg up or more,
+  of the night), never crossing it during the ladder and the fill, 35 deg up or more,
   Dec closest to the site latitude (high), 30 deg or more from the moon
   when it is up; none = a plain star field there.
 - The target before it hands off at its window end; the test hands off at

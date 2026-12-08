@@ -2098,6 +2098,21 @@ def tracking_test_duration_s(n_filters: int, exposures, repeats: int) -> float:
             + _TT_SLEW_S)
 
 
+def tracking_test_fill_count(target) -> int:
+    """PS-270: subs of the longest ladder length that cover the target's
+    tracking_test_fill_s (plus one, so the TimeCondition guard, not the
+    count, ends the fill); 0 when there is no fill or it holds no sub."""
+    fill_s = float(getattr(target, "tracking_test_fill_s", 0) or 0)
+    exps = _tracking_test_exposures(getattr(target, "tracking_test_exposures",
+                                            None))
+    if fill_s <= 0 or not exps:
+        return 0
+    per = exps[-1] + _TT_DOWNLOAD_S
+    if fill_s < per:
+        return 0
+    return int(fill_s // per) + 1
+
+
 def _build_tracking_test_container(target: NinaSequenceTarget,
                                    min_altitude: float,
                                    af_filter: "FilterType | None",
@@ -2128,6 +2143,10 @@ def _build_tracking_test_container(target: NinaSequenceTarget,
     ladder_desc = (", ".join(f.value for f in filters) + " x "
                    + "/".join(f"{e:g}" for e in exposures)
                    + f" s, {repeats} each")
+    if (tracking_test_fill_count(target) and exposures
+            and (loop_end or getattr(target, "handoff_utc", None))):
+        est_h += float(target.tracking_test_fill_s) / 3600   # PS-270
+        ladder_desc += f", then {exposures[-1]:g} s to the window end"
     # PS-270: a planner gap drift test hands the mount on at its window end
     # (None for the standalone / spliced test and the night's last target)
     handoff = _handoff_condition(target)
@@ -2185,6 +2204,23 @@ def _build_tracking_test_container(target: NinaSequenceTarget,
                     2.0, _block_af_runner(ref, off, f))]))   # PS-176
         ladder.append(_pushover("Imaging", f"{target.name}: {f.value} ladder "
                                 f"done ({repeats} x {len(exposures)} subs)"))
+    fill = tracking_test_fill_count(target)
+    if fill and (loop_end or handoff) and filters and exposures:
+        # PS-270 (2026-12-06): the ladder ran 34 min of an 82 min gap and the
+        # night parked with 56 min of dark left. Keep shooting the longest
+        # length on the last filter until the handoff / loop end: those
+        # TimeConditions (1 s watchdog) end it, the count only bounds it.
+        f = filters[-1]
+        off = _focus_offset(ref, f, focus_offsets)
+        exp = ExposurePlan(filter_type=f, exposure_seconds=exposures[-1],
+                           count=fill, gain=gain, offset=offset_adu)
+        ladder.append(_annotation(
+            f"PS-270 fill: {f.value} {exposures[-1]:g} s subs until the "
+            "handoff or the night's end, so the mount keeps working the gap."))
+        ladder.append(_smart_exposure(
+            exp, False, 0, guard_conditions=_guards(),
+            extra_triggers=[_autofocus_temp_trigger(
+                2.0, _block_af_runner(ref, off, f))]))
     ladder_conds = [_safety_condition(),
                     _altitude_condition(target, min_altitude)]
     if loop_end:
