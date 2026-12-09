@@ -1876,6 +1876,36 @@ TARGETS carried (`any(t.start_guiding)`), so a guided plan linted clean.
   `unguided_guard` / `loaded_start_guiding`; a priority push once per
   night when that sequence runs (or after our own load).
 
+### RC16 elongation probe (PS-311, 2026-12-09)
+
+Jeremy: when the RC16 sits at ecc 0.65 to 0.75, refocus and double the
+exposure to see what actually happens, so the causes get ruled out one at
+a time. `scheduler/elong_probe.py` (pure) + `night_pilot.probe` (the steps):
+
+1. Trigger: the last `night_pilot_probe_window` (3) RC16 lights on one
+   target and length (any filters they cycle) have a median ecc from the
+   ecc gate (`quality_eccentricity_max`, 0.65) up to
+   `night_pilot_probe_ecc_hi` (0.80) and enough stars. Live guard, dark
+   left and a pending pilot check hold it. `night_pilot_probe_per_night` (1).
+2. Autofocus between subs (direct AF).
+3. `night_pilot_probe_subs` (2) subs at the length. Round now (under the
+   gate, 0.05 better than before) after a finished AF: verdict **focus**, stop.
+4. Tonight-only override to 2x the length (capped by
+   `night_pilot_probe_max_s` and, unguided, `unguided_max_exposure_s`),
+   restart after the sub, 2 subs, then the length goes back and the RC16
+   restarts again.
+5. Verdict from the trail ratio (2x over 1x): 1.3 or more **tracking**,
+   under it **not tracking** (optics, wind or seeing). **incomplete** when a
+   phase times out (the length is put back).
+
+While it runs the sub ladder and the shorten / AF actions leave the RC16
+alone. Results: run events `probe`, one story push, the morning report,
+`<data_dir>/elong_probe.jsonl`, and `GET /api/night/probe` (history plus a
+tally of which cause keeps coming back). `night_pilot_probe_mode` off |
+advise | act (default act); `night_pilot_mode=advise` caps it. Not
+tracking several nights running means a collimation / tilt session and the
+PS-148 through-focus test, not more tracking work.
+
 ### Night pilot sub watch and closed-roof darks (2026-10-14)
 
 Jeremy: "augment the night watch and pilot to watch the subs as they come in

@@ -1,0 +1,290 @@
+"""PS-311: RC16 elongation probe (scheduler/elong_probe.py + night_pilot.probe).
+
+When the RC16's last subs sit between the ecc gate and the probe's upper
+ecc: autofocus, 2 subs at the length, 2 at double the length, put the
+length back; verdict focus / tracking / not tracking, kept across nights.
+"""
+import asyncio
+import json
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+from photonscript.scheduler import elong_probe as ep
+from photonscript.scheduler import night_pilot as npil
+from photonscript.shared.night_events import events_path
+from photonscript.shared.phd2_store import read_jsonl
+
+from tests.test_scheduler.test_sub_ladder import (HEART, NIGHT, T, FakeArmer,
+                                                  FakeIO, _cfg, _run, _sub)
+
+
+def cfg_(tmp_path, **kw):
+    kw.setdefault("night_pilot_ladder_mode", "off")
+    kw.setdefault("quality_eccentricity_max", 0.65)
+    kw.setdefault("unguided_max_exposure_s", 900.0)
+    kw.setdefault("piggyback_enabled", False)
+    return _cfg(tmp_path, **kw)
+
+
+class ProbeIO(FakeIO):
+    def __init__(self, cfg, af_ok=True):
+        super().__init__(cfg)
+        self.af_ok = af_ok
+
+    async def nina1_autofocus(self, cfg):
+        self.calls.append("autofocus")
+        return self.af_ok, "AF finished" if self.af_ok else "AF refused"
+
+
+def _tick(cfg, armer, io, hm):
+    async def run():
+        r = await npil.tick(cfg, armer, io, now=T(hm))
+        for _ in range(3):
+            await asyncio.sleep(0)
+        return r
+    return asyncio.run(run())
+
+
+def _events(cfg, step=None):
+    return [r for r in read_jsonl(events_path(cfg, NIGHT))
+            if r.get("value") == "probe" and (step is None or r.get("step") == step)]
+
+
+def _world(tmp_path, **kw):
+    cfg = cfg_(tmp_path, **kw)
+    armer, io = FakeArmer(), ProbeIO(cfg)
+    proj = io.store().add_from_target(HEART, budget_hours=5.0)
+    io.store().update(proj.id, exposure_overrides={"Ha": 120.0})
+    return cfg, armer, io, proj
+
+
+def _rc(cfg, start, n, exp, ecc, hfr=4.0, **kw):
+    return _run(cfg, start, n, exp, rig="rc16", filt="Ha", ecc=ecc, hfr=hfr, **kw)
+
+
+# ------------------------------------------------------------- pure logic
+
+def test_trigger_band_and_blocks(tmp_path):
+    cfg = cfg_(tmp_path)
+    ok = _rc(cfg, "03:00", 3, 120, 0.70)
+    t = ep.trigger(cfg, ok)
+    assert t["start"] and t["base_s"] == 120 and t["double_s"] == 240
+    assert t["pre_ecc"] == 0.70 and "gate 0.65" in t["why"]
+    assert not ep.trigger(cfg, _rc(cfg, "04:00", 3, 120, 0.55, write=False))["start"]
+    assert not ep.trigger(cfg, _rc(cfg, "04:00", 3, 120, 0.85, write=False))["start"]
+    few = _rc(cfg, "05:00", 3, 120, 0.70, stars=10, write=False)
+    assert "stars" in ep.trigger(cfg, few)["why"]
+    mixed = ok[:2] + _rc(cfg, "06:00", 1, 180, 0.70, write=False)
+    assert "mix" in ep.trigger(cfg, mixed)["why"]
+    assert "too few" in ep.trigger(cfg, ok[:2])["why"]
+
+
+def test_double_length_caps(tmp_path):
+    cfg = cfg_(tmp_path, unguided_max_exposure_s=300.0)
+    assert ep.double_length(cfg, 120)[0] == 240
+    assert ep.double_length(cfg, 300)[0] is None       # unguided cap 300
+    assert ep.double_length(cfg, 300, guided=True)[0] == 600
+    assert ep.double_length(cfg, 200)[0] is None       # 300 is only 1.5x
+    cfg = cfg_(tmp_path, night_pilot_probe_max_s=400.0)
+    assert ep.double_length(cfg, 300, guided=True)[0] is None
+
+
+def test_verdict_from_trail_ratio():
+    base = {"n": 2, "trail_px": 2.0}
+    assert ep.verdict(base, {"n": 2, "trail_px": 3.0}) == {"verdict": "tracking", "ratio": 1.5}
+    assert ep.verdict(base, {"n": 2, "trail_px": 2.2})["verdict"] == "not_tracking"
+    assert ep.verdict(base, {"n": 0, "trail_px": None})["verdict"] == "incomplete"
+
+
+def test_modes_capped_by_pilot(tmp_path):
+    assert ep.mode(cfg_(tmp_path)) == "act"
+    assert ep.mode(cfg_(tmp_path, night_pilot_mode="advise")) == "advise"
+    assert ep.mode(cfg_(tmp_path, night_pilot_probe_mode="off")) == "off"
+    assert ep.mode(cfg_(tmp_path, night_pilot_mode="off")) == "off"
+
+
+# ------------------------------------------------------------- the night
+
+def test_tracking_probe_end_to_end(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    st = npil.load_state(cfg, NIGHT)
+    r = st["probe"]["runs"][0]
+    assert r["phase"] == "af" and io.calls.count("autofocus") == 1
+    assert [p for p in io.pushes if "probe started" in p["msg"]]
+    # next tick: the AF job is done, waiting for subs at the base length
+    _tick(cfg, armer, io, "03:09")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["phase"] == "base" and r["af"]["ok"]
+    # still 0.70 after the AF: not focus, go to 240 s
+    _rc(cfg, "03:12", 2, 120, 0.70)
+    _tick(cfg, armer, io, "03:20")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["phase"] == "double" and r["base"]["n"] == 2
+    assert io.store().projects[proj.id].exposure_overrides["Ha"] == 240.0
+    assert armer.calls == [("restart", "after_exposure")]
+    # trail grows at 240 s (ecc and HFR up): tracking; length goes back
+    _rc(cfg, "03:24", 2, 240, 0.85, hfr=5.0)
+    _tick(cfg, armer, io, "03:35")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "tracking" and r["ratio"] >= 1.3
+    assert r["phase"] == "done"
+    assert io.store().projects[proj.id].exposure_overrides["Ha"] == 120.0
+    assert len(armer.calls) == 2
+    hist = ep.history(cfg)
+    assert len(hist) == 1 and hist[0]["verdict"] == "tracking"
+    res = [p for p in io.pushes if "tracking: the stretch grew" in p["msg"]]
+    assert len(res) == 1 and res[0]["kind"] == "story"
+    assert _events(cfg, "result")
+    # once per night: a fresh bad window does not start a second probe
+    _rc(cfg, "03:45", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:55")
+    assert len(npil.load_state(cfg, NIGHT)["probe"]["runs"]) == 1
+    lines = npil.morning_lines(cfg, NIGHT)
+    assert any("RC16 elongation probe on Heart Nebula Ha: tracking" in x for x in lines)
+
+
+def test_not_tracking_when_the_stretch_stays(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    _rc(cfg, "03:12", 2, 120, 0.70)
+    _tick(cfg, armer, io, "03:20")
+    _rc(cfg, "03:24", 2, 240, 0.71)
+    _tick(cfg, armer, io, "03:35")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "not_tracking" and r["ratio"] < 1.3
+    assert "optics, wind or seeing" in r["text"]
+
+
+def test_focus_fix_stops_before_doubling(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    _rc(cfg, "03:12", 2, 120, 0.50)
+    _tick(cfg, armer, io, "03:20")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "focus" and r["phase"] == "done"
+    assert armer.calls == []
+    assert io.store().projects[proj.id].exposure_overrides["Ha"] == 120.0
+
+
+def test_failed_af_never_claims_focus(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    io.af_ok = False
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    _rc(cfg, "03:12", 2, 120, 0.50)
+    _tick(cfg, armer, io, "03:20")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["phase"] == "double" and not r["af"]["ok"]
+
+
+def test_base_timeout_is_incomplete(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    _tick(cfg, armer, io, "03:50")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "incomplete" and "no 2 subs" in r["why_incomplete"]
+    assert ep.history(cfg)[0]["verdict"] == "incomplete"
+
+
+def test_double_timeout_restores_the_length(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    _rc(cfg, "03:12", 2, 120, 0.70)
+    _tick(cfg, armer, io, "03:20")
+    _tick(cfg, armer, io, "05:00")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "incomplete"
+    assert io.store().projects[proj.id].exposure_overrides["Ha"] == 120.0
+    assert len(armer.calls) == 2
+
+
+def test_advise_records_and_sends_nothing(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path, night_pilot_probe_mode="advise")
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    _tick(cfg, armer, io, "03:09")
+    st = npil.load_state(cfg, NIGHT)
+    assert st["probe"]["runs"][0]["kind"] == "advise"
+    assert "autofocus" not in io.calls and armer.calls == []
+    assert len(_events(cfg, "would")) == 1
+
+
+def test_held_by_live_guard(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    armer.state = "PAUSED_OPERATOR"
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    st = npil.load_state(cfg, NIGHT)
+    assert not [r for r in st.get("probe", {}).get("runs", []) if r.get("kind") == "act"]
+    assert "autofocus" not in io.calls
+
+
+def test_active_probe_holds_the_ladder_and_shorten(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path, night_pilot_ladder_mode="act")
+    st = npil.load_state(cfg, NIGHT)
+    st["probe"] = {"runs": [{"id": "p1", "kind": "act", "phase": "base"}]}
+    ctx = {"subs": [], "piggy": False}
+    out = asyncio.run(npil.ladder(cfg, armer, io, st, ctx, T("03:00")))
+    assert out == []
+    assert npil.probe_active(st)["id"] == "p1"
+
+
+def test_status_lists_probe(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path)
+    _rc(cfg, "03:00", 3, 120, 0.70)
+    _tick(cfg, armer, io, "03:08")
+    s = npil.status(cfg, NIGHT)
+    assert s["probe"]["mode"] == "act" and s["probe"]["runs"][0]["phase"] == "af"
+
+
+def test_tally_line(tmp_path):
+    rows = [{"verdict": "not_tracking"}, {"verdict": "not_tracking"},
+            {"verdict": "tracking"}, {"verdict": "incomplete"}]
+    t = ep.tally(rows)
+    assert t["finished"] == 3 and "not tracking (2 of 3)" in t["line"]
+    assert ep.tally([])["line"].startswith("no finished")
+
+
+def test_config_fields_and_endpoint(tmp_path, monkeypatch):
+    from photonscript.scheduler import app as app_mod
+    from photonscript.scheduler.routers import night_pilot as rnp
+    envs = {f[1] for f in app_mod._CONFIG_FIELDS}
+    for k in ("PS_NIGHT_PILOT_PROBE_MODE", "PS_NIGHT_PILOT_PROBE_ECC_HI",
+              "PS_NIGHT_PILOT_PROBE_WINDOW", "PS_NIGHT_PILOT_PROBE_SUBS",
+              "PS_NIGHT_PILOT_PROBE_MAX_S", "PS_NIGHT_PILOT_PROBE_PER_NIGHT"):
+        assert k in envs
+    cfg = cfg_(tmp_path)
+    ep.append(cfg, {"night": NIGHT, "verdict": "not_tracking"})
+    monkeypatch.setattr(app_mod, "get_config", lambda: cfg)
+    out = rnp.api_night_probe()
+    assert out["mode"] == "act" and out["tally"]["finished"] == 1
+
+
+def test_ascii_only():
+    for p in ("photonscript/scheduler/elong_probe.py",
+              "tests/test_scheduler/test_elong_probe.py"):
+        Path(p).read_text(encoding="ascii")
+
+
+def test_filter_cycle_still_triggers(tmp_path):
+    cfg = cfg_(tmp_path)
+    rows = [_sub(cfg, "03:00", exp=120, rig="rc16", filt="L", ecc=0.70, write=False),
+            _sub(cfg, "03:03", exp=120, rig="rc16", filt="R", ecc=0.69, write=False),
+            _sub(cfg, "03:06", exp=120, rig="rc16", filt="G", ecc=0.71, write=False)]
+    t = ep.trigger(cfg, rows)
+    assert t["start"] and t["filters"] == ["G", "L", "R"] and t["filter"] == "G/L/R"
+    assert len(ep.phase_rows(rows, None, t["filters"], 120)) == 3
+    assert len(ep.phase_rows(rows, None, "G/L/R", 120)) == 3
