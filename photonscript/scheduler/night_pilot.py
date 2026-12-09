@@ -1618,6 +1618,8 @@ async def tick(cfg, armer, io: PilotIO | None = None, now: datetime | None = Non
         done += await ladder(cfg, armer, io, st, ctx, now)
     except Exception as e:  # noqa: BLE001
         logger.warning("night pilot sub ladder failed: %s", e)
+    # PS-311: the RC16 elongation probe (refocus, then 2x the length)
+    done += await probe(cfg, armer, io, st, ctx, now)
     for d in sorted([*diags.values(), *watch], key=lambda x: x["dt"]):
         done.append(await _handle(cfg, armer, io, st, d, ctx, now, m))
     if newest is not None:
@@ -1796,6 +1798,12 @@ async def _handle(cfg, armer, io, st, d, ctx, now, m) -> dict:
         st.setdefault("last_cause", {})[rig] = (
             "optics" if dec["kind"] == "optics" else
             "optics_low" if fam == "optics" else fam)
+    if rig == "rc16" and probe_active(st) is not None and             group(dec.get("action")) in ("shorten", "af"):
+        # PS-311: the elongation probe is refocusing / changing the length
+        if _note_once(st, f"probe_hold|{dec.get('action')}"):
+            _probe_event(cfg, st, now, "hold", f"Night pilot: {dec.get('action')} "
+                         "on the RC16 waits for the elongation probe")
+        return {"rig": rig, "kind": "probe_hold", "action": dec.get("action")}
     if dec["kind"] == "optics":
         return await _optics(cfg, io, st, d, dec, now)
     if dec["kind"] == "annotate":
@@ -2542,6 +2550,8 @@ async def ladder(cfg, armer, io, st: dict, ctx: dict, now: datetime) -> list[dic
         return []
     out = []
     rigs = ["rc16"] + (["piggyback"] if ctx.get("piggy") else [])
+    if probe_active(st) is not None:
+        rigs = [r for r in rigs if r != "rc16"]   # PS-311: the probe owns it
     for rig in rigs:
         row = carrier_row(cfg, armer, ctx, rig, now)
         if row is not None:
@@ -2859,6 +2869,301 @@ def ladder_lines(cfg, st: dict) -> list[str]:
 # dashboard + morning report
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# PS-311: the RC16 elongation probe (scheduler/elong_probe.py)
+# --------------------------------------------------------------------------
+
+PROBE_SLACK_MIN = 15.0      # per phase, past the subs' own time
+
+
+def _probe_st(st: dict) -> dict:
+    return st.setdefault("probe", {"runs": []})
+
+
+def probe_active(st: dict) -> dict | None:
+    """The probe run in progress tonight (it holds the RC16's ladder and
+    the shorten / AF actions), else None."""
+    for r in reversed((st.get("probe") or {}).get("runs") or []):
+        if r.get("phase") in ("af", "base", "double", "restore"):
+            return r
+    return None
+
+
+def _probe_event(cfg, st, now, step, text, **extra) -> None:
+    _event(cfg, st["night"], "probe", text, now, rig="rc16", step=step, **extra)
+
+
+async def probe(cfg, armer, io, st: dict, ctx: dict, now: datetime) -> list[dict]:
+    """Start or advance tonight's RC16 elongation probe. Never raises."""
+    from photonscript.scheduler import elong_probe as ep
+    try:
+        m = ep.mode(cfg)
+        if m == "off":
+            return []
+        r = probe_active(st)
+        if r is not None:
+            await _probe_step(cfg, armer, io, st, r, ctx, now)
+            return [{"rig": "rc16", "kind": "probe", "phase": r.get("phase"),
+                     "verdict": r.get("verdict")}]
+        return await _probe_start(cfg, armer, io, st, ctx, now, m)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("night pilot elongation probe failed: %s", e)
+        return []
+
+
+async def _probe_start(cfg, armer, io, st, ctx, now, m) -> list[dict]:
+    from photonscript.scheduler import elong_probe as ep
+    P = _probe_st(st)
+    s = ep.settings(cfg)
+    runs = [x for x in P["runs"] if x.get("kind") == "act"]
+    if len(runs) >= s["per_night"]:
+        return []
+    if carrier_row(cfg, armer, ctx, "rc16", now) is not None:
+        return []
+    trig = ep.trigger(cfg, ctx.get("subs") or [], guided=bool(ctx.get("guided")))
+    if not trig.get("start"):
+        return []
+    key = f"probe|{trig['target']}|{trig['filter']}|{trig['base_s']:g}"
+    if m == "advise":
+        if not _note_once(st, key + "|would"):
+            return []
+        msg = (f"Night pilot (advise): would run the RC16 elongation probe on "
+               f"{trig['target']}: {trig['why']}; autofocus, then 2 subs at "
+               f"{trig['base_s']:g} s and 2 at {trig['double_s']:g} s "
+               "(night_pilot_probe_mode=advise; nothing was sent)")
+        P["runs"].append({"kind": "advise", "t": _iso(now), **trig})
+        _probe_event(cfg, st, now, "would", msg)
+        await io.notify(cfg, msg, priority=0, kind="info")
+        return [{"rig": "rc16", "kind": "probe", "phase": "advised"}]
+    live = ctx.get("running") is not None
+    running, target = (ctx.get("running"), ctx.get("target")) if live else \
+        await io.nina1_running(cfg)
+    why = live_guard(cfg, armer, {"running": running,
+                                  "target": target or ctx.get("target"),
+                                  "phd2": ctx.get("phd2")})
+    if why is None:
+        need = (s["subs"] * (trig["base_s"] + trig["double_s"] + 120)
+                + 2 * trig["base_s"]) / 60.0 + 3 * PROBE_SLACK_MIN
+        left = _dark_left_min(armer, now)
+        if left is not None and left < need:
+            why = f"only {max(0, int(left))} min of dark left (needs ~{need:.0f})"
+    if why is None:
+        pend_a = [a for a in st.get("actions") or [] if a.get("kind") == "act"
+                  and a.get("rig") == "rc16" and a.get("result") is None
+                  and a.get("status") in ("pending", "running", "done")]
+        if pend_a:
+            why = f"waiting for the {pend_a[-1]['action']} check on the RC16"
+    if why is None and _ladder_recent(st, "rc16", now, 30.0):
+        why = "the sub ladder changed the RC16 length in the last 30 min"
+    if why:
+        if _note_once(st, key + "|held|" + re.sub(r"\d+", "#", why)):
+            _probe_event(cfg, st, now, "held", f"Night pilot: RC16 elongation "
+                         f"probe held: {why}")
+        return [{"rig": "rc16", "kind": "probe", "phase": "held", "why": why}]
+    st["seq"] = int(st.get("seq") or 0) + 1
+    r = {"id": f"p{st['seq']}", "kind": "act", "t": _iso(now), "phase": "af",
+         "phase_t": _iso(now), **trig, "af": None, "base": None, "double": None,
+         "verdict": None, "detail": ""}
+    P["runs"].append(r)
+    _job(r, io.nina1_autofocus(cfg))
+    msg = (f"Night pilot: RC16 elongation probe started on {trig['target']} "
+           f"{trig['filter']}: {trig['why']}. Autofocus now, then "
+           f"{s['subs']} subs at {trig['base_s']:g} s and {s['subs']} at "
+           f"{trig['double_s']:g} s to tell focus, tracking and optics apart")
+    _probe_event(cfg, st, now, "start", msg, aid=r["id"])
+    await io.notify(cfg, msg + ".", priority=0, kind="story",
+                    fact=f"probe:{st['night']}:{r['id']}")
+    return [{"rig": "rc16", "kind": "probe", "phase": "af"}]
+
+
+def _probe_age_min(r: dict, now: datetime) -> float:
+    t = _parse_t(r.get("phase_t")) or now
+    return (now - t).total_seconds() / 60.0
+
+
+async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
+    from photonscript.scheduler import elong_probe as ep
+    s = ep.settings(cfg)
+    subs = ctx.get("subs") or []
+    ph = r.get("phase")
+    if ph == "af":
+        task = MONITOR.jobs.get(r["id"])
+        if task is not None and not task.done() and _probe_age_min(r, now) <= JOB_TIMEOUT_MIN:
+            return
+        if task is None and _probe_age_min(r, now) < 1:
+            return
+        if task is not None and task.done():
+            MONITOR.jobs.pop(r["id"], None)
+            res = task.result()
+            ok, detail = res if isinstance(res, tuple) else (bool(res), "")
+        else:
+            ok, detail = False, ("the autofocus job was lost (service restart?) "
+                                 "or timed out")
+        r["af"] = {"ok": bool(ok), "detail": str(detail or ""), "t": _iso(now)}
+        r.update(phase="base", phase_t=_iso(now))
+        _probe_event(cfg, st, now, "af", "Night pilot: RC16 elongation probe "
+                     f"autofocus {'finished' if ok else 'did not finish'}"
+                     f"{': ' + str(detail) if detail else ''}; now "
+                     f"{s['subs']} subs at {r['base_s']:g} s", aid=r["id"])
+        return
+    if ph == "base":
+        rows = ep.phase_rows(subs, _parse_t(r.get("phase_t")), r.get("filters") or r.get("filter"),
+                             r.get("base_s"))
+        if len(rows) < s["subs"]:
+            limit = s["subs"] * (r["base_s"] + 60) / 60.0 + r["base_s"] / 60.0 \
+                + PROBE_SLACK_MIN
+            if _probe_age_min(r, now) > limit:
+                await _probe_finish(cfg, io, st, r, now, why_incomplete=(
+                    f"no {s['subs']} subs at {r['base_s']:g} s after the AF "
+                    f"within {limit:.0f} min"))
+            return
+        r["base"] = ep.summarize(rows[:s["subs"]])
+        if (r.get("af") or {}).get("ok") and ep.focus_fixed(cfg, r.get("pre_ecc"), r["base"]):
+            r["verdict"] = "focus"
+            await _probe_finish(cfg, io, st, r, now)
+            return
+        store = io.store()
+        target = _goal_target(store, r.get("target"), ctx.get("target"),
+                              ctx.get("last_target"))
+        ok, detail, prev = apply_ladder_length(st, store, target, "rc16",
+                                               r["base_s"], r["double_s"],
+                                               r.get("filters") or [r.get("filter")])
+        if not ok:
+            await _probe_finish(cfg, io, st, r, now, why_incomplete=detail)
+            return
+        r.update(goal=target, prev_overrides=prev, phase="double",
+                 phase_t=_iso(now), detail=detail + " for the probe")
+        _restart_into(r, "double")
+        await _restart(cfg, armer, r, now)
+        if r.get("status") == "failed":
+            _undo_ladder_length(st, store, target, prev)
+            await _probe_finish(cfg, io, st, r, now, why_incomplete=r.get("detail"))
+            return
+        _probe_event(cfg, st, now, "double", f"Night pilot: RC16 elongation "
+                     f"probe: after AF {r['base_s']:g} s ecc {r['base']['ecc']}; "
+                     f"now {s['subs']} subs at {r['double_s']:g} s ({detail})",
+                     aid=r["id"])
+        return
+    if ph == "double":
+        if not await _probe_restart_ok(cfg, armer, io, st, r, now):
+            return
+        rows = ep.phase_rows(subs, _parse_t(r.get("phase_t")), r.get("filters") or r.get("filter"),
+                             r.get("double_s"))
+        if len(rows) < s["subs"]:
+            limit = (s["subs"] * (r["double_s"] + 60) + r["base_s"]) / 60.0 \
+                + RESTART_FOLLOW_MIN + PROBE_SLACK_MIN
+            if _probe_age_min(r, now) > limit:
+                await _probe_restore(cfg, armer, io, st, r, now)
+                await _probe_finish(cfg, io, st, r, now, why_incomplete=(
+                    f"no {s['subs']} subs at {r['double_s']:g} s within "
+                    f"{limit:.0f} min"))
+            return
+        r["double"] = ep.summarize(rows[:s["subs"]])
+        r.update(ep.verdict(r["base"], r["double"]))
+        await _probe_restore(cfg, armer, io, st, r, now)
+        await _probe_finish(cfg, io, st, r, now)
+        return
+    if ph == "restore":
+        await _probe_restart_ok(cfg, armer, io, st, r, now)
+
+
+def _restart_into(r: dict, tag: str) -> None:
+    r["status"] = None
+    r["restart"] = {}
+    r["restart_for"] = tag
+
+
+async def _probe_restart_ok(cfg, armer, io, st, r, now) -> bool:
+    """Follow the probe's pending restart. True once dispatched (or none
+    pending); False while waiting. A failed restart ends the probe."""
+    if r.get("status") != "pending":
+        return True
+
+    async def _again():
+        await _restart(cfg, armer, r, now, retry=True)
+        return r["detail"] if r.get("status") == "failed" else None
+    out, _at = await _pending_restart(cfg, armer, io, st, r.setdefault("restart", {}),
+                                      now, what=f"elongation probe ({r.get('restart_for')})",
+                                      rig="rc16", aid=r["id"], retry=_again)
+    if out == "ok":
+        r["status"] = "done"
+        if r.get("phase") == "restore":
+            r["phase"] = "done"
+        return True
+    if out in (None, "retried"):
+        return False
+    r["status"] = "failed"
+    if r.get("phase") == "double":
+        _undo_ladder_length(st, io.store(), r.get("goal"), r.get("prev_overrides"))
+        await _probe_finish(cfg, io, st, r, now, why_incomplete=out)
+    else:
+        r["phase"] = "done"
+        msg = (f"Night pilot: the RC16 restart that puts {r.get('base_s', 0):g} s "
+               f"back after the elongation probe failed ({out}). The goal is "
+               "back at the normal length; NINA #1 may still shoot "
+               f"{r.get('double_s', 0):g} s subs until it is re-dispatched.")
+        _probe_event(cfg, st, now, "restore_failed", msg, aid=r["id"])
+        await io.notify(cfg, msg + " Check NINA.", priority=1, kind="act",
+                        fact=f"probe-restore:{st['night']}:{r['id']}")
+    return False
+
+
+async def _probe_restore(cfg, armer, io, st, r, now) -> None:
+    """Put the normal length back and restart after the current sub."""
+    _undo_ladder_length(st, io.store(), r.get("goal"), r.get("prev_overrides"))
+    e = None
+    try:
+        from photonscript.scheduler.integrations import resolve_project
+        proj = resolve_project(r.get("goal"), io.store().projects.values())
+        e = (st.get("ledger") or {}).get(proj.id) if proj is not None else None
+    except Exception:  # noqa: BLE001
+        e = None
+    if e is not None:
+        e["changes"].append({"what": "elongation probe done: length restored"})
+    r["restored"] = True
+    _restart_into(r, "restore")
+    await _restart(cfg, armer, r, now)
+    r["phase_after"] = "restore"
+
+
+async def _probe_finish(cfg, io, st, r, now, why_incomplete: str | None = None) -> None:
+    from photonscript.scheduler import elong_probe as ep
+    if why_incomplete:
+        r["verdict"] = "incomplete"
+        r["why_incomplete"] = str(why_incomplete)
+    r["finished_t"] = _iso(now)
+    # a restore restart still pending is followed in the "restore" phase
+    r["phase"] = "restore" if (r.get("phase_after") == "restore"
+                               and r.get("status") == "pending") else "done"
+    text = ep.result_text(r)
+    r["text"] = text
+    _probe_event(cfg, st, now, "result", "Night pilot: " + text, aid=r["id"],
+                 verdict=r["verdict"], ratio=r.get("ratio"))
+    ep.append(cfg, {"night": st["night"], "t": r["finished_t"],
+                    **{k: r.get(k) for k in ("target", "filter", "base_s", "double_s",
+                                             "pre_ecc", "pre_hfr", "af", "base",
+                                             "double", "ratio", "verdict",
+                                             "why_incomplete")}})
+    if not r.get("pushed"):
+        r["pushed"] = True
+        await io.notify(cfg, "Night pilot: " + text + ".", priority=0, kind="story",
+                        fact=f"probe-result:{st['night']}:{r['id']}")
+
+
+def probe_lines(cfg, st: dict) -> list[str]:
+    """The probe in the morning report / status."""
+    out = []
+    for r in (st.get("probe") or {}).get("runs") or []:
+        if r.get("kind") == "advise":
+            out.append("Night pilot would have run the RC16 elongation probe on "
+                       f"{r.get('target')} ({r.get('why')})")
+        elif r.get("text"):
+            out.append("Night pilot " + r["text"])
+        elif r.get("phase"):
+            out.append(f"Night pilot RC16 elongation probe: {r['phase']}")
+    return out
+
+
 def _action_line(cfg, a: dict) -> str:
     t = _hm(cfg, _parse_t(a.get("t")))
     res = a.get("result")
@@ -2916,6 +3221,8 @@ def status(cfg, night: str | None = None, now: datetime | None = None) -> dict:
             "advice": advice_lines(cfg, st),
             "ladder": {"mode": _ladder_mode(cfg), "rigs": st.get("ladder") or {},
                        "lines": ladder_lines(cfg, st)},
+            "probe": {"mode": _probe_mode(cfg), "runs": (st.get("probe") or {}).get("runs") or [],
+                      "lines": probe_lines(cfg, st)},
             "watch": {"on": _watch_on(cfg), "seen": st.get("watch_seen") or {},
                       "modes": {k: action_mode(cfg, k) for k in
                                 ("refocus", "limit_subs", "guider_stop")}}}
@@ -2930,6 +3237,11 @@ def advice_lines(cfg, st: dict) -> list[str]:
 
 def _ladder_mode(cfg) -> str:
     from photonscript.scheduler.sub_ladder import mode as _m
+    return _m(cfg)
+
+
+def _probe_mode(cfg) -> str:
+    from photonscript.scheduler.elong_probe import mode as _m
     return _m(cfg)
 
 
@@ -2961,6 +3273,7 @@ def morning_lines(cfg, date: str) -> list[str]:
     for x in st.get("closed_roof") or []:
         out.append("Night pilot closed roof: " + str(x.get("text") or ""))
     out += ladder_lines(cfg, st)
+    out += probe_lines(cfg, st)
     rev = [f"{e.get('target')}" for e in (st.get("ledger") or {}).values()
            if e.get("reverted")]
     left = [f"{e.get('target')}" for e in (st.get("ledger") or {}).values()

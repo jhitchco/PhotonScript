@@ -262,6 +262,20 @@ class PhotonScriptConfig(BaseSettings):
     night_pilot_ladder_ecc_piggyback: float = 0.45
     night_pilot_ladder_min_stars: int = 30
     night_pilot_ladder_nb_min_stars: int = 100
+    # PS-311 RC16 elongation probe (scheduler/elong_probe.py): the last
+    # night_pilot_probe_window RC16 subs on one target / filter / length at
+    # a median ecc from the ecc gate up to night_pilot_probe_ecc_hi ->
+    # autofocus, night_pilot_probe_subs subs at the length, then the same at
+    # 2x (capped by night_pilot_probe_max_s and the unguided cap), length
+    # put back. Verdict focus / tracking / not tracking, history in
+    # <data_dir>/elong_probe.jsonl. off | advise | act (Jeremy asked for it,
+    # 2026-12-09); night_pilot_mode=advise caps it.
+    night_pilot_probe_mode: str = "act"
+    night_pilot_probe_ecc_hi: float = 0.80
+    night_pilot_probe_window: int = 3
+    night_pilot_probe_subs: int = 2
+    night_pilot_probe_max_s: float = 900.0
+    night_pilot_probe_per_night: int = 1
     night_pilot_ladder_sky_frac: float = 0.25
     # Focuser position-loss guard (2026-10-25, scheduler/focuser_guard.py):
     # a focuser counter that drops to about 0 (or jumps) between two
