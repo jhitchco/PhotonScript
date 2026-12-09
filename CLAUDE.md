@@ -24,6 +24,10 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
   /api/arm (armer state), /api/morning/report?date= (a night's report card),
   /api/report/<date>/email-bundle ("sent" says whether the after-action email
   went out)
+- Scope C: space: every image there is ONE hardlinked copy (captures,
+  Library, OneDrive), so deleting capture folders frees nothing. Free space
+  with the Disk tab's Cleanup rules (PS-308, rejected subs only, Preview
+  then Delete) and never by deleting from the Library (syncs to the desktop)
 - Anything that must happen on the scope PC itself goes through the remote
   Claude session "scope pc - image the sky", not guesses from the desktop
 - Never write into the ninashare mount (receive-only Syncthing)

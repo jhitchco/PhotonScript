@@ -442,6 +442,19 @@ class PhotonScriptConfig(BaseSettings):
     disk_library_backup_dir: str = r"I:\Astrophotography\RawArchive\Library"
                                      # the DESKTOP's backup of its Library
                                      # mirror, named in the cleanup warning
+    # PS-308: Disk tab cleanup rules (scheduler/disk_cleanup.py). Only
+    # rejected lights whose every link is in a capture folder are ever
+    # deleted, and only by Delete on the Disk tab or disk_clean_auto.
+    disk_clean_bad: bool = True        # delete clearly bad rejects
+    disk_clean_mapping: bool = True    # delete TPoint mapping frames
+    disk_clean_test: bool = False      # delete tracking / optics test frames
+    disk_clean_borderline: bool = False  # delete rejects near a gate too
+    disk_clean_hfr_ratio: float = 1.5  # bad: HFR over this x its limit
+    disk_clean_fwhm_ratio: float = 1.3  # bad: FWHM over this x its limit
+    disk_clean_ecc_max: float = 0.75   # bad: eccentricity over this
+    disk_clean_min_age_days: int = 3   # only nights older than this
+    disk_free_floor_gb: float = 25.0   # before an auto-arm: alert below this
+    disk_clean_auto: bool = False      # ...and apply the rules first
     sync_stall_min: int = 30        # alarm when the transfer batch's pending count
                                     # hasn't dropped in this many minutes while
                                     # still non-empty (a wedged transfer loop that
