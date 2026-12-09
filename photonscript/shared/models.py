@@ -486,6 +486,12 @@ class NinaSequenceTarget(BaseModel):
     # tonight's night loop, so the standalone "parks and holds" sentence in
     # its annotation is replaced by this one ("" = the standalone sentence).
     tracking_test_note: str = ""
+    # PS-270 (night 2026-12-06): a gap drift test keeps shooting its longest
+    # length after the ladder until its handoff or the night's loop end, so
+    # the mount never parks with dark left. This is the planned fill time
+    # (s); 0 = no fill (the dusk / standalone test). The TimeCondition guards
+    # end it; the sub count only bounds it.
+    tracking_test_fill_s: float = 0.0
     # PS-148: a through-focus optics test target (astigmatism / collimation
     # check): AF on L, then short subs at best focus and at each focuser
     # offset in every filter, back to best focus at the end. See

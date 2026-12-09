@@ -831,8 +831,9 @@ GAP_DRIFT_MAX_REPEATS = 3
 GAP_DRIFT_MARGIN_S = 60.0    # slack on top of the ladder's own overheads
 GAP_DRIFT_DEFAULT_EXPOSURES = (30.0, 60.0, 120.0, 300.0)
 GAP_DRIFT_NOTE = ("Planner gap drift test (PS-270): no goal was up and "
-                  "allowed in this RC16 gap, so a short unguided L ladder "
-                  "runs instead. Its subs are test data (never filed into a "
+                  "allowed in this RC16 gap, so an unguided L ladder runs "
+                  "instead, then its longest length until the gap ends. "
+                  "Its subs are test data (never filed into a "
                   "goal) for the tracking report. Tonight's plan continues "
                   "after it; at the end of the night the scope parks until "
                   "dawn.")
@@ -920,7 +921,11 @@ def gap_drift(sequence_targets, info: dict, config, *, end: datetime,
     the moon fill, the longest part of at least plan_gap_drift_min_s), an
     unguided L tracking-test target on the RC16: lengths from
     plan_gap_drift_exposures, up to 3 each, fitted to the gap with the dusk
-    tracking test's overhead estimate (fit_drift_ladder). The field comes
+    tracking test's overhead estimate (fit_drift_ladder). What is left of
+    the gap after the ladder (when it holds a sub of the longest length plus
+    GAP_DRIFT_MARGIN_S) becomes tracking_test_fill_s: that length is shot
+    until the handoff / loop end (2026-12-06: the ladder alone left 56 min
+    of an 82 min dawn gap and the night parked early). The field comes
     from tracking_test.place_fields: a catalog / project object on the side
     of the meridian the mount is already on (no flip inside the gap), never
     crossing it during the ladder, at least 35 deg up throughout, closest
@@ -980,15 +985,22 @@ def gap_drift(sequence_targets, info: dict, config, *, end: datetime,
             row["drift_test"] = "no drift ladder fits the gap"
             continue
         exps, rep, est_s = fit
+        # 2026-12-06: the ladder alone filled 34 of an 82 min gap and the
+        # night parked with 56 min of dark left. The rest of the gap is shot
+        # at the longest length, ended by the handoff / loop end.
+        fill_s = max(0.0, (w1 - w0).total_seconds() - est_s)
+        if fill_s < exps[-1] + GAP_DRIFT_MARGIN_S:
+            fill_s = 0.0
         side = _drift_side(allt, w0, lon)
-        dur_h = est_s / 3600
+        dur_h = (est_s + fill_s) / 3600
         want_ha = (dur_h / 2 + 0.75) if side == "west" else -(dur_h / 2 + 1.0)
         tail = (end - w1).total_seconds() < 60
         label = (GAP_DRIFT_LABEL if tail
                  else f"{GAP_DRIFT_MID_LABEL} {w0:%H%M}Z")
-        avoid = _moon_avoid(config, w0 + timedelta(seconds=est_s / 2))
+        run_s = est_s + fill_s
+        avoid = _moon_avoid(config, w0 + timedelta(seconds=run_s / 2))
         field = place_fields(config, [{"label": label, "ha": want_ha,
-                                       "dec": lat}], w0, est_s,
+                                       "dec": lat}], w0, run_s,
                              projects, avoid=avoid)[0]
         t = NinaSequenceTarget(
             name=field["name"], ra_hours=field["ra_hours"],
@@ -997,7 +1009,8 @@ def gap_drift(sequence_targets, info: dict, config, *, end: datetime,
             camera_temp_c=config.camera_setpoint_c,
             tracking_test=True, tracking_test_filters=[GAP_DRIFT_FILTER],
             tracking_test_exposures=list(exps),
-            tracking_test_repeats=rep, tracking_test_note=GAP_DRIFT_NOTE)
+            tracking_test_repeats=rep, tracking_test_note=GAP_DRIFT_NOTE,
+            tracking_test_fill_s=fill_s)
         t.window_start_utc, t.window_end_utc = w0, w1
         added.append(t)
         row.pop("reason", None)
@@ -1008,14 +1021,17 @@ def gap_drift(sequence_targets, info: dict, config, *, end: datetime,
             hours=round((w1 - w0).total_seconds() / 3600, 2),
             exposures=[f"{rep}x{e:g}s {GAP_DRIFT_FILTER}" for e in exps],
             est_minutes=round(est_s / 60),
+            fill=(f"{exps[-1]:g}s {GAP_DRIFT_FILTER} until {w1:%H:%M}Z "
+                  f"(~{round(fill_s / 60)} min)" if fill_s else None),
             ra_hours=field["ra_hours"], dec_degrees=field["dec_degrees"],
             alt_start_deg=field["alt_start_deg"],
             alt_end_deg=field["alt_end_deg"],
             ha_start_h=field["ha_start_h"], ha_end_h=field["ha_end_h"])
-        logger.info("Gap drift: RC16 gap %s-%sZ -> %s (%s, %s; ~%d min)",
+        logger.info("Gap drift: RC16 gap %s-%sZ -> %s (%s, %s; ~%d min, "
+                    "fill ~%d min)",
                     f"{w0:%H:%M}", f"{w1:%H:%M}", t.name, side,
                     "/".join(f"{e:g}" for e in exps) + f" s L x{rep}",
-                    round(est_s / 60))
+                    round(est_s / 60), round(fill_s / 60))
     if not added:
         return sequence_targets
     ids = {id(t) for t in added}
