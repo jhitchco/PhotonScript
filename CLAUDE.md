@@ -23,7 +23,8 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
 - Night facts on the dashboard: GET /api/nightplan (tonight's schedule),
   /api/arm (armer state), /api/morning/report?date= (a night's report card),
   /api/report/<date>/email-bundle ("sent" says whether the after-action email
-  went out)
+  went out), /api/night/probe (RC16 elongation probes: focus, tracking or
+  not tracking, tallied across nights, PS-311)
 - Scope C: space: every image there is ONE hardlinked copy (captures,
   Library, OneDrive), so deleting capture folders frees nothing. Free space
   with the Disk tab's Cleanup rules (PS-308, rejected subs only, Preview
