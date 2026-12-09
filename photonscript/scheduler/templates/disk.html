@@ -41,6 +41,11 @@
         .minibar > i { display:block; height:100%; background:#38bdf8; }
         button.btn { padding:.35rem .8rem; border-radius:6px; border:1px solid var(--border);
                      background:var(--bg-hover); color:inherit; cursor:pointer; }
+        button.btn.danger { border-color:#f87171; color:#f87171; }
+        button.btn:disabled { opacity:.4; cursor:default; }
+        .rules { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr));
+                 gap:.4rem 1.2rem; margin:.6rem 0; font-size:.85rem; }
+        .rules input[type=number] { width:4.5rem; }
     </style>
 </head>
 <body>
@@ -73,6 +78,38 @@
             <h2>Nights</h2>
             <div class="muted" id="nightNote">Click a column to sort.</div>
             <div class="tscroll"><table class="dt" id="nightTable"></table></div>
+        </section>
+        <section class="panel" id="rulesSec">
+            <h2>Cleanup rules (PS-308)</h2>
+            <div class="muted">Deletes rejected subs only, and only files whose every link is in a
+                NINA capture folder (never the Library or the share, so nothing syncs a delete to
+                the desktop). Tonight and nights newer than the minimum age are never touched.
+                Preview first; Delete asks once more.</div>
+            <div class="rules" id="rulesForm">
+                <label><input type="checkbox" data-env="PS_DISK_CLEAN_BAD" data-k="bad"> Clearly bad
+                    <span class="muted">(far past a gate, RC16 move, off target, clouds, doubled stars)</span></label>
+                <label><input type="checkbox" data-env="PS_DISK_CLEAN_MAPPING" data-k="mapping"> TPoint mapping frames</label>
+                <label><input type="checkbox" data-env="PS_DISK_CLEAN_TEST" data-k="test"> Test frames
+                    <span class="muted">(tracking / optics evidence)</span></label>
+                <label><input type="checkbox" data-env="PS_DISK_CLEAN_BORDERLINE" data-k="borderline"> Borderline
+                    <span class="muted">(near a gate, could be let back in)</span></label>
+                <label>HFR over <input type="number" step="0.1" min="1" data-env="PS_DISK_CLEAN_HFR_RATIO" data-k="hfr_ratio"> x its limit</label>
+                <label>FWHM over <input type="number" step="0.1" min="1" data-env="PS_DISK_CLEAN_FWHM_RATIO" data-k="fwhm_ratio"> x its limit</label>
+                <label>Eccentricity over <input type="number" step="0.01" min="0.5" max="1" data-env="PS_DISK_CLEAN_ECC_MAX" data-k="ecc_max"></label>
+                <label>Nights older than <input type="number" step="1" min="0" data-env="PS_DISK_CLEAN_MIN_AGE_DAYS" data-k="min_age_days"> days</label>
+                <label>Free-space floor <input type="number" step="1" min="0" data-env="PS_DISK_FREE_FLOOR_GB" data-k="free_floor_gb"> GB
+                    <span class="muted">(alert before the auto-arm)</span></label>
+                <label><input type="checkbox" data-env="PS_DISK_CLEAN_AUTO" data-k="auto"> Under the floor, apply these rules automatically</label>
+            </div>
+            <div style="display:flex;gap:.6rem;flex-wrap:wrap;margin:.6rem 0;">
+                <button class="btn" id="saveRulesBtn" type="button">Save rules</button>
+                <button class="btn" id="previewBtn" type="button">Preview</button>
+                <button class="btn danger" id="deleteBtn" type="button" disabled>Delete</button>
+                <span class="muted" id="rulesMsg"></span>
+            </div>
+            <div id="previewOut"></div>
+            <h3 style="font-size:.95rem;margin:.8rem 0 .2rem;">Last cleanups</h3>
+            <div id="cleanLog" class="muted">none yet</div>
         </section>
         <section class="panel" id="cleanSec">
             <h2>Cleanup candidates</h2>
@@ -240,6 +277,92 @@ function load(refresh) {
 }
 document.getElementById('rescanBtn').onclick = () => load(true);
 load(false);
+
+// --- PS-308 cleanup rules --------------------------------------------------
+let PLAN = null;
+const rulesMsg = t => { document.getElementById('rulesMsg').textContent = t || ''; };
+const ruleInputs = () => Array.from(document.querySelectorAll('#rulesForm input'));
+
+function fillRules(s) {
+    ruleInputs().forEach(el => {
+        const k = el.dataset.k;
+        const v = k in (s.categories || {}) ? s.categories[k] : s[k];
+        if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    });
+}
+
+function cleanLog(runs) {
+    document.getElementById('cleanLog').innerHTML = !runs.length ? 'none yet' :
+        runs.slice(0, 8).map(r => esc(r.t) + ' (' + esc(r.by) + '): ' + r.files + ' files, ' +
+            GB(r.bytes) + (r.failed ? ', <span class="rej">' + r.failed + ' failed</span>' : '') +
+            ' [' + Object.entries(r.categories || {}).map(([k, v]) => esc(k) + ' ' + v).join(', ') + ']')
+            .join('<br>');
+}
+
+function loadRules() {
+    fetch('/api/disk/cleanup/log').then(r => r.json()).then(d => {
+        fillRules(d.settings || {}); cleanLog(d.runs || []);
+    }).catch(e => rulesMsg('Rules failed to load: ' + e));
+}
+
+function showPlan(p) {
+    PLAN = p;
+    const del = document.getElementById('deleteBtn');
+    del.disabled = !(p && p.plan_id && p.files);
+    if (!p) { document.getElementById('previewOut').innerHTML = ''; return; }
+    const cats = Object.entries(p.by_category || {}).map(([k, v]) =>
+        '<div><b class="rej">' + GB(v.bytes) + '</b><span class="muted">' + esc(k) + ', ' + v.files +
+        ' files</span></div>').join('');
+    const reasons = Object.entries(p.by_reason || {}).slice(0, 10).map(([k, v]) =>
+        esc(k) + ' ' + v).join(', ');
+    const skipped = Object.entries(p.skipped || {}).map(([k, v]) => esc(k) + ' ' + v).join(', ');
+    const nights = (p.by_night || []).slice(0, 40).map(n => '<tr><td class="l">' + esc(n.night) +
+        '</td><td class="l">' + esc(n.rig) + '</td><td>' + n.files + '</td><td>' + GB(n.bytes) +
+        '</td></tr>').join('');
+    document.getElementById('previewOut').innerHTML =
+        '<div class="kpis"><div><b class="rej">' + GB(p.bytes) + '</b><span class="muted">' + p.files +
+        ' files would be deleted</span></div>' + cats + '</div>' +
+        '<div class="muted">Scan ' + esc(p.scanned_at) + '. Reasons: ' + (reasons || 'none') +
+        '.<br>Kept out: ' + (skipped || 'nothing') + '. Tonight ' + esc(p.tonight) +
+        ' and nights from ' + esc(p.min_night_excluded) + ' on are never touched. ' +
+        '<a href="/api/disk/cleanup/paths" target="_blank">Full file list</a></div>' +
+        (nights ? '<div class="tscroll"><table class="dt"><tr><th class="l">Night</th><th class="l">Rig</th>' +
+        '<th>Files</th><th>Size</th></tr>' + nights + '</table></div>' : '');
+}
+
+function preview() {
+    rulesMsg('Working out the plan...');
+    fetch('/api/disk/cleanup/preview').then(r => r.json().then(d => [r.status, d])).then(([st, d]) => {
+        if (st !== 200) { showPlan(null); rulesMsg(d.detail || ('HTTP ' + st)); return; }
+        showPlan(d); rulesMsg(d.files ? '' : 'Nothing matches the saved rules.');
+    }).catch(e => rulesMsg('Preview failed: ' + e));
+}
+
+document.getElementById('saveRulesBtn').onclick = () => {
+    const body = {};
+    ruleInputs().forEach(el => { body[el.dataset.env] = el.type === 'checkbox' ? String(el.checked) : el.value; });
+    fetch('/api/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)}).then(r => r.json()).then(d => {
+            rulesMsg('Saved (' + (d.updated || 0) + ' changed).'); showPlan(null); preview();
+        }).catch(e => rulesMsg('Save failed: ' + e));
+};
+document.getElementById('previewBtn').onclick = preview;
+document.getElementById('deleteBtn').onclick = () => {
+    if (!PLAN || !PLAN.plan_id) return;
+    if (!confirm('Delete ' + PLAN.files + ' rejected subs (' + GB(PLAN.bytes) + ') from the scope PC? ' +
+                 'This cannot be undone.')) return;
+    document.getElementById('deleteBtn').disabled = true;
+    rulesMsg('Deleting...');
+    fetch('/api/disk/cleanup/apply', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({plan_id: PLAN.plan_id})}).then(r => r.json().then(d => [r.status, d]))
+        .then(([st, d]) => {
+            if (st !== 200) { rulesMsg(d.detail || ('HTTP ' + st)); showPlan(null); return; }
+            rulesMsg('Deleted ' + d.files + ' files, ' + GB(d.bytes) + '; ' + GB(d.free_after) + ' free now' +
+                (d.error_count ? '; ' + d.error_count + ' errors' : '') + '. Rescanning.');
+            showPlan(null); loadRules(); load(false);
+        }).catch(e => rulesMsg('Delete failed: ' + e));
+};
+loadRules();
 </script>
 </body>
 </html>

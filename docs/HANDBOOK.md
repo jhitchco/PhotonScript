@@ -2855,6 +2855,23 @@ and integration.
      remoteneed cache no longer lists calibration). Check with `photonscript
      calibration-status --url http://<scope-tailnet-ip>:8100` on the desktop.
   Undo: remove the two folders on both PCs, then the two ignore lines.
+- **Scope image drive space (Disk tab, PS-308).** The scope's C: drive
+  holds ONE copy of every image: the NINA capture folders, the Library,
+  `~\.photonscript\Library` and OneDrive\Documents\N.I.N.A are hardlinks to
+  the same files, so deleting one link frees nothing (2026-12-08: 52
+  capture folders deleted, 0 GB freed, C: at 0 GB stopped both rigs).
+  Rejected subs never enter the Library, so they are the real slack. The
+  Disk tab's Cleanup rules card (settings `disk_clean_*`) previews and, on
+  Delete, removes rejected lights whose every link is in a capture folder:
+  clearly bad ones (HFR or FWHM far past the gate, eccentricity over 0.75,
+  RC16 move, off target, clouds, doubled stars) and TPoint mapping frames
+  by default; borderline and test frames stay unless ticked. Tonight and
+  nights newer than `disk_clean_min_age_days` are never touched, nothing
+  in the Library or share is (a delete there syncs to the desktop), and
+  each run is logged in `<data_dir>/disk_cleanup_log.jsonl`. Before each
+  auto-arm, a drive under `disk_free_floor_gb` (25) pushes one alert per
+  night; with `disk_clean_auto` on it applies the saved rules first.
+  Offloading nights the desktop already has is a separate ticket.
 
 ## 6. PixInsight integration pipeline (desktop)
 
