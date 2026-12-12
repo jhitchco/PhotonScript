@@ -4019,7 +4019,9 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `GET /api/thesky/protrack-ui` reads, `POST /api/thesky/protrack-ui
   {"on": true|false}` sets (409 when refused: "on" while the active TPoint
   model is empty, "off" while a night RUNS / WATCHES). Guiding tab, TheSky /
-  TPoint: Read ProTrack / Turn ProTrack on / off. It runs on the scope PC in
+  TPoint: Read ProTrack / Turn ProTrack on / off. CLI: `photonscript protrack [read|on|off] [--json] [--force]`
+  (same code; also prints the TPoint model's points / RMS / date; exit 0 only
+  when the state asked for reads back; `tpoint-stats` stays the model report). It runs on the scope PC in
   the logged-on desktop session and needs the TPoint Module window open (it
   never opens a window); a box TheSky greys (mount parked or not tracking) is
   reported "greyed" and left alone: turn it on once the mount tracks.

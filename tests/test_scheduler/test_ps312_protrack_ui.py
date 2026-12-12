@@ -295,3 +295,78 @@ def test_hook_on_but_greyed_still_pushes_the_problem(tmp_path, monkeypatch):
     pushes = []
     _tick(_cfg(tmp_path, protrack_auto_enable=True), _Runner(greyed=True), monkeypatch, pushes)
     assert len(pushes) == 1 and pushes[0][1] == "act" and "Auto-enable failed" in pushes[0][2]
+
+
+# ---- command line ---------------------------------------------------------------
+
+def _cli(monkeypatch, tmp_path, runner, args, armer_state="DISARMED", armer_error=None):
+    from typer.testing import CliRunner
+
+    import httpx
+
+    from photonscript import cli
+    from photonscript.scheduler import tpoint_files as tf
+    from photonscript.scheduler import tpoint_preflight as tp
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(cli, "_config_for_repo", lambda *_a, **_k: cfg)
+    monkeypatch.setattr(pu, "default_runner", runner)
+    monkeypatch.setattr(tp, "evaluate", lambda c, **k: OK_MODEL)
+    monkeypatch.setattr(tf, "stats", lambda c, l=None: {"ok": False, "note": "no files (test)"})
+    monkeypatch.setattr(tf, "list_files", lambda c: {"roots": [], "files": []})
+
+    class _Resp:
+        def json(self):
+            return {"state": armer_state}
+
+    def fake_get(url, **kw):
+        if armer_error:
+            raise armer_error
+        return _Resp()
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return CliRunner().invoke(cli.app, ["protrack", *args])
+
+
+def test_cli_read_prints_state_and_changes_nothing(monkeypatch, tmp_path):
+    run = _Runner("on", "on")
+    r = _cli(monkeypatch, tmp_path, run, ["read"])
+    assert r.exit_code == 0 and "ProTrack: ON" in r.output and run.calls == [("read", "on")]
+    assert "TPoint files" in r.output          # the model summary rides along
+
+
+def test_cli_default_action_is_read(monkeypatch, tmp_path):
+    run = _Runner()
+    r = _cli(monkeypatch, tmp_path, run, [])
+    assert r.exit_code == 0 and run.calls == [("read", "on")]
+
+
+def test_cli_on_sets_and_exits_zero(monkeypatch, tmp_path):
+    run = _Runner()
+    r = _cli(monkeypatch, tmp_path, run, ["on"])
+    assert r.exit_code == 0 and "ProTrack: ON" in r.output and run.calls == [("set", "on")]
+
+
+def test_cli_on_greyed_exits_nonzero_with_the_reason(monkeypatch, tmp_path):
+    r = _cli(monkeypatch, tmp_path, _Runner(greyed=True), ["on"])
+    assert r.exit_code == 1 and "greyed" in r.output
+
+
+def test_cli_off_refused_while_a_night_runs(monkeypatch, tmp_path):
+    run = _Runner("on", "on")
+    r = _cli(monkeypatch, tmp_path, run, ["off"], armer_state="RUNNING")
+    assert r.exit_code == 1 and run.calls == [] and "night runs" in r.output
+
+
+def test_cli_off_needs_a_readable_armer_state_or_force(monkeypatch, tmp_path):
+    run = _Runner("on", "on")
+    r = _cli(monkeypatch, tmp_path, run, ["off"], armer_error=OSError("down"))
+    assert r.exit_code == 2 and run.calls == []
+    r = _cli(monkeypatch, tmp_path, run, ["off", "--force"], armer_error=OSError("down"))
+    assert r.exit_code == 0 and run.calls == [("set", "off")]
+
+
+def test_cli_bad_action_and_json(monkeypatch, tmp_path):
+    r = _cli(monkeypatch, tmp_path, _Runner(), ["sideways"])
+    assert r.exit_code == 2
+    r = _cli(monkeypatch, tmp_path, _Runner("on", "on"), ["read", "--json"])
+    data = json.loads(r.output)
+    assert data["protrack_ui"]["protrack"] == "on" and "tpoint" in data

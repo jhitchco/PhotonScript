@@ -240,3 +240,24 @@ def set_protrack(config, want: bool, armer_state: str = "", runner=None,
     logger.info("ProTrack %s: ok=%s state=%s toggled=%s note=%s", wanted, res["ok"],
                 res["protrack"], res["toggled"], res["note"])
     return res
+
+
+def format_text(res: dict) -> str:
+    """One readable block for the CLI (and the logs)."""
+    pt = res.get("protrack")
+    head = f"ProTrack: {pt.upper()}" if pt else "ProTrack: unknown"
+    bits = []
+    if res.get("activate"):
+        bits.append(f"Activate ProTrack {res['activate']}")
+    if res.get("adjustments"):
+        bits.append(f"Enable tracking adjustments {res['adjustments']}")
+    if res.get("greyed"):
+        bits.append("boxes greyed (mount not tracking)")
+    if res.get("toggled"):
+        bits.append("changed: " + ", ".join(res["toggled"]))
+    lines = [head + (" (" + "; ".join(bits) + ")" if bits else "")]
+    if res.get("note"):
+        lines.append("  " + res["note"])
+    if not pt and res.get("windows"):
+        lines.append("  TheSky windows seen: " + " | ".join(res["windows"]))
+    return "\n".join(lines)

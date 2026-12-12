@@ -25,6 +25,7 @@ Usage:
         [--library PATH] [--profile] [--feature-arcmin 60] [--json]
         [--camera-cal]                                            # PS-117
     photonscript thesky-audit [--json] [--imagelink] [--thesky-imagelink]  # PS-104
+    photonscript protrack [read|on|off] [--json] [--url U] [--force]  # PS-312, TheSky's ProTrack boxes
     photonscript settings [--night D] [--at HH:MM] [--diff A B] [--sub FILE]
         [--full] [--json] [--url U]                               # settings ledger
     photonscript settings-snapshot [--no-push] [--json]
@@ -2955,6 +2956,66 @@ def exposure_report_cmd(
     else:
         print(er.format_report(rep))   # wide tables: no rich wrapping
     raise typer.Exit(0 if rep["measured"] else 1)
+
+
+@app.command("protrack")
+def protrack_cmd(
+    action: str = typer.Argument("read", help="read | on | off"),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON"),
+    url: str = typer.Option("http://localhost:8100", "--url",
+                            help="Scheduler to ask for the armer state"),
+    force: bool = typer.Option(False, "--force", help="Allow 'off' when the armer "
+                               "state cannot be read (never while a night runs)"),
+):
+    """PS-312: ProTrack and the TPoint model from the command line. Runs on
+    the scope PC (it drives TheSky's TPoint Module window through Windows UI
+    Automation; the TPoint Module window must be open). Same code as the
+    Guiding tab buttons and GET / POST /api/thesky/protrack-ui.
+
+    read    the two ProTrack check boxes (Activate ProTrack, Enable tracking
+            adjustments) and the TPoint model's points / sky RMS / date from
+            TPoint's files. Changes nothing.
+    on      tick both and read them back. Refused when the active TPoint
+            model is empty; boxes TheSky greys (mount parked or not
+            tracking) are reported, not forced: run it again once it tracks.
+    off     untick both and read back. Refused while a night runs.
+
+    photonscript protrack
+    photonscript protrack on
+    photonscript protrack off --force
+    """
+    import json as _json
+    from photonscript.scheduler import protrack_ui as pu
+    from photonscript.scheduler import tpoint_files as tf
+    act = (action or "read").strip().lower()
+    if act not in ("read", "on", "off"):
+        console.print("action must be read, on or off", markup=False)
+        raise typer.Exit(2)
+    cfg = _config_for_repo(Path(__file__).resolve().parents[1])
+    state = ""
+    if act != "read":
+        try:
+            import httpx
+            state = str(httpx.get(url.rstrip("/") + "/api/arm", timeout=10).json()
+                        .get("state") or "")
+        except Exception as e:  # noqa: BLE001
+            if act == "off" and not force:
+                console.print(f"cannot read the armer state ({e}): not unticking "
+                              "ProTrack (--force to override)", markup=False)
+                raise typer.Exit(2)
+    res = (pu.read_state(cfg) if act == "read"
+           else pu.set_protrack(cfg, act == "on", state))
+    try:
+        model = tf.stats(cfg, tf.list_files(cfg))
+    except Exception as e:  # noqa: BLE001
+        model = {"ok": False, "note": f"{type(e).__name__}: {e}"}
+    if as_json:
+        print(_json.dumps({"protrack_ui": res, "tpoint": model}, indent=2, default=str))
+    else:
+        console.print(pu.format_text(res), markup=False, highlight=False)
+        console.print(tf.format_stats(model), markup=False, highlight=False)
+    ok = res.get("ok") and (act == "read" or res.get("protrack") == act)
+    raise typer.Exit(0 if ok else 1)
 
 
 @app.command("thesky-audit")
