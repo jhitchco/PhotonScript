@@ -25,6 +25,7 @@ Usage:
         [--library PATH] [--profile] [--feature-arcmin 60] [--json]
         [--camera-cal]                                            # PS-117
     photonscript thesky-audit [--json] [--imagelink] [--thesky-imagelink]  # PS-104
+    photonscript protrack [read|on|off] [--json] [--url U] [--force] [--no-mount] [--dry-run] [--yes]  # PS-312
     photonscript settings [--night D] [--at HH:MM] [--diff A B] [--sub FILE]
         [--full] [--json] [--url U]                               # settings ledger
     photonscript settings-snapshot [--no-push] [--json]
@@ -2955,6 +2956,102 @@ def exposure_report_cmd(
     else:
         print(er.format_report(rep))   # wide tables: no rich wrapping
     raise typer.Exit(0 if rep["measured"] else 1)
+
+
+@app.command("protrack")
+def protrack_cmd(
+    action: str = typer.Argument("read", help="read | on | off"),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON"),
+    url: str = typer.Option("http://localhost:8100", "--url",
+                            help="Scheduler to ask for the armer state"),
+    force: bool = typer.Option(False, "--force", help="Allow 'off' when the armer "
+                               "state cannot be read (never while a night runs)"),
+    no_mount: bool = typer.Option(False, "--no-mount", help="Never move the mount: "
+                                  "greyed boxes are only reported"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print what would be done "
+                                 "(mount steps included); send nothing"),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before moving the mount"),
+):
+    """PS-312: ProTrack and the TPoint model from the command line. Runs on
+    the scope PC (it drives TheSky's TPoint Module window through Windows UI
+    Automation; the TPoint Module window must be open). Same helper as the
+    Guiding tab buttons and GET / POST /api/thesky/protrack-ui.
+
+    read    the two ProTrack check boxes (Activate ProTrack, Enable tracking
+            adjustments) and the TPoint model's points / sky RMS / date from
+            TPoint's files. Changes nothing.
+    on|off  tick / untick both and read them back. TheSky greys the boxes
+            until the mount is connected, unparked and tracking (the
+            afternoon case). Then this command, after asking you (--yes
+            skips the question, --dry-run only prints the plan, --no-mount
+            never moves the mount): has NINA #1 unpark the mount, start
+            sidereal tracking, waits for the boxes, flips them, then stops
+            tracking and parks again, so the mount ends as it was found.
+            Refused unless the armer is DISARMED / COMPLETE, NINA #1's
+            sequence is idle, the mount sits at the polar park (Dec >= 80,
+            nowhere near the Sun), is not slewing and the safety monitor
+            reads safe. "on" is also refused with an empty TPoint model,
+            "off" while a night runs. Never slews or syncs.
+
+    photonscript protrack
+    photonscript protrack on --dry-run
+    photonscript protrack on
+    photonscript protrack off --force
+    """
+    import json as _json
+    from photonscript.scheduler import mount_prep as mp
+    from photonscript.scheduler import protrack_ui as pu
+    from photonscript.scheduler import tpoint_files as tf
+    act = (action or "read").strip().lower()
+    if act not in ("read", "on", "off"):
+        console.print("action must be read, on or off", markup=False)
+        raise typer.Exit(2)
+    cfg = _config_for_repo(Path(__file__).resolve().parents[1])
+    import httpx
+
+    def armer_state() -> str:
+        try:
+            return str(httpx.get(url.rstrip("/") + "/api/arm", timeout=10).json()
+                       .get("state") or "")
+        except Exception:  # noqa: BLE001
+            return ""            # unreadable: the gates treat "" as not idle
+
+    if act == "read":
+        res = pu.read_state(cfg)
+    else:
+        if act == "off" and not force and not armer_state():
+            console.print("cannot read the armer state: not unticking ProTrack "
+                          "(--force to override)", markup=False)
+            raise typer.Exit(2)
+        if no_mount:
+            res = pu.set_protrack(cfg, act == "on", armer_state())
+        else:
+            nina = mp.NinaMount(str(getattr(cfg, "nina_base_url", "") or
+                                    "http://localhost:1888/v2/api"))
+
+            def ask(text: str) -> bool:
+                return bool(yes) or typer.confirm(
+                    "Move the mount? " + text + ". It will be put back as found.",
+                    default=False)
+            res = mp.toggle_with_prep(
+                cfg, act == "on", nina=nina, armer_state=armer_state,
+                say=lambda s: console.print("  " + s, markup=False, highlight=False),
+                confirm=ask, dry_run=dry_run)
+    try:
+        model = tf.stats(cfg, tf.list_files(cfg))
+    except Exception as e:  # noqa: BLE001
+        model = {"ok": False, "note": f"{type(e).__name__}: {e}"}
+    if as_json:
+        print(_json.dumps({"protrack_ui": res, "tpoint": model}, indent=2, default=str))
+    else:
+        console.print(pu.format_text(res), markup=False, highlight=False)
+        mount = res.get("mount") or {}
+        if mount.get("found") is not None:
+            console.print(f"  mount found {mount.get('found')}, now {mount.get('now')}, "
+                          f"restored {mount.get('restored')}", markup=False, highlight=False)
+        console.print(tf.format_stats(model), markup=False, highlight=False)
+    ok = res.get("ok") and (act == "read" or res.get("protrack") == act)
+    raise typer.Exit(0 if ok else 1)
 
 
 @app.command("thesky-audit")

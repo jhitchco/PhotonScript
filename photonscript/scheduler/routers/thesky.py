@@ -31,12 +31,21 @@ GET  /api/thesky/tpoint/history?limit=   the fitted-model history and the
 GET  /api/thesky/tpoint/watch            the TPoint run watcher: run in
                                          progress (points, pace, ETA) or the
                                          last model, as one status line
+GET  /api/thesky/protrack-ui             PS-312: ProTrack's two check boxes
+                                         read from TheSky's TPoint Module
+                                         window (on / off / greyed), read only
+POST /api/thesky/protrack-ui {"on": true|false}   PS-312: set them and read
+                                         back (refused: "on" with no fitted
+                                         TPoint model, "off" while a night runs)
 GET  /api/tpoint/samples?date=YYYY-MM-DD PS-187: that night's tpoint-sample CSV
                                          rows (runs/<date>_tpoint.csv) and a
                                          summary (solved / added / add errors)
 
-Nothing here writes TheSky, moves the mount or takes an image. Handlers
-lazily import get_config to avoid an import cycle with app.py.
+PS-312 adds the one write: POST /api/thesky/protrack-ui ticks / unticks the
+two ProTrack check boxes in TheSky's TPoint Module window through Windows UI
+Automation (scheduler.protrack_ui) and reads them back; GET reads them only.
+Nothing here moves the mount, takes an image or touches any other setting.
+Handlers lazily import get_config to avoid an import cycle with app.py.
 """
 from __future__ import annotations
 
@@ -162,6 +171,32 @@ async def api_thesky_manual_post(request: Request):
     res = ta.save_manual(_cfg(), body)
     if not res.get("ok"):
         return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@router.get("/api/thesky/protrack-ui")
+async def api_thesky_protrack_ui_get():
+    """PS-312: read ProTrack's two check boxes from TheSky's TPoint Module
+    window (UI Automation, read only). Runs on the scope PC."""
+    from photonscript.scheduler import protrack_ui as pu
+    return await asyncio.to_thread(pu.read_state, _cfg())
+
+
+@router.post("/api/thesky/protrack-ui")
+async def api_thesky_protrack_ui_set(request: Request):
+    """PS-312: turn ProTrack on / off in TheSky's TPoint Module window and
+    read it back. Body {"on": true|false}; anything else is a 400."""
+    from photonscript.scheduler import protrack_ui as pu
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("on"), bool):
+        return JSONResponse(status_code=400, content={
+            "ok": False, "note": 'body must be {"on": true} or {"on": false}'})
+    res = await asyncio.to_thread(pu.set_protrack, _cfg(), body["on"], _armer_state())
+    if res.get("refused"):
+        return JSONResponse(status_code=409, content=res)
     return res
 
 

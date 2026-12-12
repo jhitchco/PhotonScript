@@ -2240,6 +2240,11 @@ class PhotonScriptConfig(BaseSettings):
     thesky_tcp_port: int = 3040
     # PS-104 TheSky / TPoint audit (scheduler.thesky_audit): report only, it
     # never writes TheSky, moves the mount or takes an image.
+    # PS-312: when the once-a-night ProTrack recheck (mount first tracks) reads
+    # OFF on an unguided night, tick the two ProTrack boxes through TheSky's
+    # window (scheduler.protrack_ui) before the push. Off by default: the
+    # dashboard buttons do the same by hand.
+    protrack_auto_enable: bool = False
     thesky_audit_enabled: bool = True   # read-only audit (on demand, at arm,
                                  # night report); independent of thesky_enabled
     thesky_audit_imagelink_thesky: bool = False  # TheSky Image Link on a copied
