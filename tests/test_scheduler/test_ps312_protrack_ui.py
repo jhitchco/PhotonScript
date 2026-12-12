@@ -342,7 +342,8 @@ def test_cli_default_action_is_read(monkeypatch, tmp_path):
 def test_cli_on_sets_and_exits_zero(monkeypatch, tmp_path):
     run = _Runner()
     r = _cli(monkeypatch, tmp_path, run, ["on"])
-    assert r.exit_code == 0 and "ProTrack: ON" in r.output and run.calls == [("set", "on")]
+    assert r.exit_code == 0 and "ProTrack: ON" in r.output
+    assert run.calls == [("read", "on"), ("set", "on")]
 
 
 def test_cli_on_greyed_exits_nonzero_with_the_reason(monkeypatch, tmp_path):
@@ -360,7 +361,7 @@ def test_cli_off_needs_a_readable_armer_state_or_force(monkeypatch, tmp_path):
     run = _Runner("on", "on")
     r = _cli(monkeypatch, tmp_path, run, ["off"], armer_error=OSError("down"))
     assert r.exit_code == 2 and run.calls == []
-    r = _cli(monkeypatch, tmp_path, run, ["off", "--force"], armer_error=OSError("down"))
+    r = _cli(monkeypatch, tmp_path, run, ["off", "--force", "--no-mount"], armer_error=OSError("down"))
     assert r.exit_code == 0 and run.calls == [("set", "off")]
 
 

@@ -4020,8 +4020,21 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   {"on": true|false}` sets (409 when refused: "on" while the active TPoint
   model is empty, "off" while a night RUNS / WATCHES). Guiding tab, TheSky /
   TPoint: Read ProTrack / Turn ProTrack on / off. CLI: `photonscript protrack [read|on|off] [--json] [--force]`
-  (same code; also prints the TPoint model's points / RMS / date; exit 0 only
-  when the state asked for reads back; `tpoint-stats` stays the model report). It runs on the scope PC in
+  (same helper; also prints the TPoint model's points / RMS / date; exit 0 only
+  when the state asked for reads back; `tpoint-stats` stays the model report).
+  When TheSky greys the boxes (afternoon: mount parked, not tracking) the CLI
+  (not the dashboard buttons) can bring the mount up itself, `scheduler/
+  mount_prep.py`: after a y/N question (`--yes`, `--dry-run` prints the plan,
+  `--no-mount` never moves it) NINA #1's ninaAPI unparks, starts sidereal
+  tracking, TheSky enables the boxes, they are flipped, then tracking is
+  stopped and the mount parked again (as found; only what this run did is
+  undone). Gates, re-read between steps: armer DISARMED / COMPLETE, NINA #1
+  sequence not RUNNING, mount connected, not slewing, Dec >= 80 (polar park,
+  nowhere near the Sun), safety monitor reads safe; the ProTrack gates still
+  apply. Never slews, syncs or homes. Any failure restores first; a failed
+  restore prints MOUNT NOT RESTORED. The ninaAPI unpark / park / tracking
+  calls are from the 2.2.15 spec and have not run on the scope yet: first use
+  with Jeremy at the scope. It runs on the scope PC in
   the logged-on desktop session and needs the TPoint Module window open (it
   never opens a window); a box TheSky greys (mount parked or not tracking) is
   reported "greyed" and left alone: turn it on once the mount tracks.

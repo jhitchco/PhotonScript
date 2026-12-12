@@ -364,7 +364,7 @@
         var bits = [];
         if (d.activate) bits.push('Activate ' + d.activate);
         if (d.adjustments) bits.push('adjustments ' + d.adjustments);
-        if (d.greyed) bits.push('boxes greyed (mount not tracking)');
+        if (d.greyed) bits.push('boxes greyed (mount not tracking); on the scope PC: photonscript protrack on');
         if (d.toggled && d.toggled.length) bits.push('changed: ' + d.toggled.join(', '));
         if (d.note) bits.push(d.note);
         if (!pt && d.windows && d.windows.length) bits.push('TheSky windows seen: ' + d.windows.join(' | '));
