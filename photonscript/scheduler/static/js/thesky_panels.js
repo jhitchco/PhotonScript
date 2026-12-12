@@ -356,6 +356,33 @@
         setHTML('tsCoverage', head + h);
     }
 
+    // ---- ProTrack check boxes through TheSky's window (PS-312) ------------
+    function renderProtrack(d) {
+        var pt = d.protrack;
+        var cls = pt === 'on' ? 'badge-pass' : (pt === 'off' ? 'badge-fail' : 'badge-unknown');
+        var txt = pt ? 'ProTrack ' + pt : 'ProTrack unknown';
+        var bits = [];
+        if (d.activate) bits.push('Activate ' + d.activate);
+        if (d.adjustments) bits.push('adjustments ' + d.adjustments);
+        if (d.greyed) bits.push('boxes greyed (mount not tracking)');
+        if (d.toggled && d.toggled.length) bits.push('changed: ' + d.toggled.join(', '));
+        if (d.note) bits.push(d.note);
+        if (!pt && d.windows && d.windows.length) bits.push('TheSky windows seen: ' + d.windows.join(' | '));
+        setHTML('tsProtrack', '<span class="badge ' + cls + '">' + esc(txt) + '</span> ' + esc(bits.join('; ')) + ' <span class="g-dim">' + esc(stamp()) + '</span>');
+    }
+    async function protrackCall(method, on) {
+        setText('tsProtrack', 'ProTrack: working...');
+        try {
+            var opts = {method: method};
+            if (method === 'POST') {
+                opts.headers = {'Content-Type': 'application/json'};
+                opts.body = JSON.stringify({on: on});
+            }
+            var r = await fetch('/api/thesky/protrack-ui', opts);
+            renderProtrack(await r.json());
+        } catch (e) { setText('tsProtrack', 'ProTrack: ' + e); }
+    }
+
     function on(id, fn) { var el = $(id); if (el) el.onclick = fn; }
     function init() {
         if (!$('tpointSec')) return;
@@ -364,6 +391,11 @@
         on('tsThesky', function () { loadImagelink('thesky'); });
         on('tsManualSave', saveManual);
         on('tsManualUseFiles', useFiles);
+        on('tsProtrackRead', function () { protrackCall('GET'); });
+        on('tsProtrackOn', function () { protrackCall('POST', true); });
+        on('tsProtrackOff', function () {
+            if (window.confirm('Untick ProTrack in TheSky? Unguided subs will not get its corrections.')) protrackCall('POST', false);
+        });
         loadAudit(false);
         loadImagelink('');
         loadPointing();

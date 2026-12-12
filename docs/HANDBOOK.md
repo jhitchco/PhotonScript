@@ -4009,6 +4009,25 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   (undocumented DoCommandStr) and made `get_mount_status` read without
   `Connect()` (which may unpark). Reading the audit and the on-site check:
   MAINTENANCE.md.
+- PROTRACK FROM THE DASHBOARD (PS-312, 2026-12-12): TheSky's scripting has no
+  ProTrack property (PS-250), so `scheduler/protrack_ui.py` drives the two
+  check boxes in the TPoint Module window, ProTrack tab ("Activate ProTrack",
+  "Enable tracking adjustments") through Windows UI Automation: a PowerShell
+  helper (written to `<data_dir>/thesky/protrack_ui.ps1`) finds them by name
+  and TogglePattern, flips only those two (no mouse, keys, menus or Apply) and
+  reads them back; `ok` only when the read-back shows the state asked for.
+  `GET /api/thesky/protrack-ui` reads, `POST /api/thesky/protrack-ui
+  {"on": true|false}` sets (409 when refused: "on" while the active TPoint
+  model is empty, "off" while a night RUNS / WATCHES). Guiding tab, TheSky /
+  TPoint: Read ProTrack / Turn ProTrack on / off. It runs on the scope PC in
+  the logged-on desktop session and needs the TPoint Module window open (it
+  never opens a window); a box TheSky greys (mount parked or not tracking) is
+  reported "greyed" and left alone: turn it on once the mount tracks.
+  `protrack_auto_enable` (default off): the once-a-night recheck, on an
+  unguided night it reads OFF, ticks the boxes first and pushes the result.
+  Tested on a stand-in WPF window (read, set on, idempotent, set off, greyed)
+  but not yet against TheSky itself: first use on the scope PC is the real
+  test (`PS_PROTRACK_UI_PROC` overrides the process name for tests only).
 - GUIDING "WHAT TO CHANGE" (PS-119): the top of `/guiding` lists every fail,
   then every warn, from the cached PHD2 and TheSky audits, the PS-93
   calibration, the PS-92 self-test, the PS-91 guard / hot-pixel map and the

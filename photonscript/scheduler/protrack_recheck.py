@@ -224,9 +224,20 @@ async def tick(cfg, armer, monitor=None, *, now: datetime | None = None, run=Non
     if row.get("protrack") == "off" and unguided(armer):
         if notify is None:
             from photonscript.shared.pushover import notify
+        fixed = None
+        if getattr(cfg, "protrack_auto_enable", False):   # PS-312
+            from photonscript.scheduler import protrack_ui as pu
+            fixed = await asyncio.to_thread(pu.set_protrack, cfg, True, armer_state)
+            res["auto_enable"] = {k: fixed.get(k) for k in ("ok", "protrack", "toggled", "note")}
+            logger.info("ProTrack auto-enable: %s", res["auto_enable"])
         try:
-            await notify(cfg, f"{PUSH_TEXT} (TheSky: {row.get('current') or 'OFF'}). "
-                              f"{ta.PROTRACK_FIX}", title=PUSH_TITLE, kind="act")
+            if fixed is not None and fixed.get("ok"):
+                await notify(cfg, "ProTrack was off on an unguided night; ticked it in TheSky "
+                                  "and read it back ON.", title=PUSH_TITLE, kind="info")
+            else:
+                extra = f" Auto-enable failed: {fixed.get('note')}." if fixed else ""
+                await notify(cfg, f"{PUSH_TEXT} (TheSky: {row.get('current') or 'OFF'}). "
+                                  f"{ta.PROTRACK_FIX}{extra}", title=PUSH_TITLE, kind="act")
         except Exception as e:  # noqa: BLE001
             logger.warning("ProTrack recheck push failed: %s", e)
     return res
