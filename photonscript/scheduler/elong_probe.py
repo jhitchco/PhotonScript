@@ -16,14 +16,23 @@ subs that are failing, at the moment they fail:
               target and length (any of the filters they cycle) have a median ecc in the band [ecc gate,
               night_pilot_probe_ecc_hi) and enough stars (clouds are not
               elongation)
-    step 1    autofocus between subs (night_pilot direct AF)
-    step 2    night_pilot_probe_subs subs at the normal length after the
-              AF. Round now (under the gate and ECC_BETTER below the
+    step 1    autofocus (PS-314): a restart after the current sub whose
+              start AF the re-entry gate must RUN (force_af), confirmed
+              from NINA #1's event history (af_result: any good AF that
+              finishes after the probe starts, NINA's own included)
+    step 2    night_pilot_probe_subs subs on the target at a normal length
+              after the AF, in any one filter (the re-plan picks the
+              filter). Round now (under the gate and ECC_BETTER below the
               trigger): verdict "focus", stop
-    step 3    a tonight-only goal override to 2x the length (capped by
+    step 3    a tonight-only goal override: every RC16 filter of the
+              target to 2x its own length (capped by
               night_pilot_probe_max_s and, unguided, by the unguided cap),
-              restart after the sub, night_pilot_probe_subs subs, then the
-              length goes back and the RC16 restarts again
+              restart after the sub, night_pilot_probe_subs subs in one
+              filter (the base filter first), then the lengths go back and
+              the RC16 restarts again
+    start     only when the target's plan window leaves need_min for the
+              whole probe (PS-314: 12-13 and 12-14 the plan moved on to
+              the next target after one 2x sub)
     verdict   the median trail of the 2x subs over the 1x subs
               (optics_vs_tracking.trail_arcsec; the pixel scale cancels):
               FLAT_RATIO_MAX (1.3) or more = "tracking" (the trail grows
@@ -40,7 +49,7 @@ import json
 import logging
 import statistics
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from photonscript.scheduler.optics_vs_tracking import FLAT_RATIO_MAX, trail_arcsec
@@ -50,6 +59,10 @@ logger = logging.getLogger(__name__)
 MODES = ("off", "advise", "act")
 ECC_BETTER = 0.05          # a refocus that drops the median ecc this much
 DOUBLE_MIN_RATIO = 1.8     # the long subs must be at least this x the base
+# PS-314: the probe's AF and its time budget
+RESTART_MIN = 12.0         # a restart: re-dispatch, slew, start AF, center
+AF_SLACK_MIN = 10.0        # an AF that started this long before the probe counts
+AF_WAIT_MIN = 30.0         # no AF finished by then (past the current sub): go on
 VERDICT_TEXT = {
     "focus": "focus: the refocus alone made the stars round",
     "tracking": "tracking: the stretch grew with the longer subs",
@@ -191,13 +204,147 @@ def phase_rows(subs: list[dict], since: datetime | None, filt, exp_s) -> list[di
     return out
 
 
+def target_rows(subs: list[dict], since: datetime | None, target,
+                lengths: dict | None = None) -> list[dict]:
+    """PS-314: RC16 lights on `target` that started at or after `since`,
+    any filter; with `lengths` ({filter: s}) only those filters at those
+    lengths (the probe's 2x overrides)."""
+    from photonscript.scheduler import sub_ladder as sl
+    from photonscript.shared.sub_time import sub_start
+    tk = sl._tkey(target)
+    out = []
+    for r in lights(subs):
+        if sl._tkey(r.get("target")) != tk:
+            continue
+        if since is not None and (sub_start(r) is None or sub_start(r) < since):
+            continue
+        if lengths is not None:
+            want = lengths.get(str(r.get("filter") or ""))
+            if want is None or not _same(_exp(r), want):
+                continue
+        out.append(r)
+    return out
+
+
+def groups(rows: list[dict]) -> dict:
+    """{(filter, length): rows, oldest first}: one probe phase counts subs
+    of one filter at one length."""
+    out: dict = {}
+    for r in rows:
+        out.setdefault((str(r.get("filter") or ""), round(_exp(r) or 0)), []).append(r)
+    return out
+
+
+def complete_group(rows: list[dict], n: int, prefer=None):
+    """(filter, length, the first n rows) of the group that holds n subs:
+    a group in `prefer` (filter names) first, else the one that completed
+    first. (None, None, []) while none is complete."""
+    from photonscript.shared.sub_time import sub_start
+    full = [(k, v[:n]) for k, v in groups(rows).items() if len(v) >= n]
+    if not full:
+        return None, None, []
+    pref = {str(f) for f in prefer or []}
+    mine = [kv for kv in full if kv[0][0] in pref]
+    pick = mine or full
+
+    def done_t(kv):
+        t = sub_start(kv[1][-1])
+        return t or datetime.max
+    (filt, length), rows_ = min(pick, key=done_t)
+    return filt, float(length), rows_
+
+
+def double_lengths(cfg, lengths: dict, guided: bool = False) -> tuple[dict, dict]:
+    """PS-314: ({filter: 2x its length}, {filter: why not}) for every RC16
+    filter of the target (12-09 only OIII went to 480 s and the re-plan
+    shot Ha 240 s for an hour)."""
+    to, why = {}, {}
+    for f, s in (lengths or {}).items():
+        x = _num(s)
+        if not x:
+            continue
+        d, w = double_length(cfg, x, guided)
+        if d is None:
+            why[str(f)] = w
+        else:
+            to[str(f)] = float(d)
+    return to, why
+
+
+def need_min(cfg, base_s: float, double_s: float) -> float:
+    """Minutes the whole probe needs on one target: the current sub, the
+    AF restart, the base subs, the current sub again, the 2x restart and
+    the 2x subs."""
+    n = settings(cfg)["subs"]
+    return ((2 * base_s + n * (base_s + 60) + n * (double_s + 60)) / 60.0
+            + 2 * RESTART_MIN)
+
+
+def double_need_min(cfg, base_s: float, double_s: float) -> float:
+    """Minutes the 2x phase needs from its restart request."""
+    n = settings(cfg)["subs"]
+    return (base_s + n * (double_s + 60)) / 60.0 + RESTART_MIN
+
+
+def window_left_min(plan, target, now: datetime) -> float | None:
+    """Minutes left in tonight's plan window for `target` (the window that
+    holds `now`), None when the plan says nothing (no plan, no window)."""
+    from photonscript.scheduler import sub_ladder as sl
+    from photonscript.scheduler.af_stall import parse_time
+    tk = sl._tkey(target)
+    rows = plan.get("targets") if isinstance(plan, dict) else None
+    for t in rows or []:
+        if not isinstance(t, dict) or sl._tkey(t.get("name")) != tk:
+            continue
+        a = parse_time(t.get("window_start_utc"))
+        b = parse_time(t.get("window_end_utc"))
+        if b is None or (a is not None and a > now) or b <= now:
+            continue
+        return round((b - now).total_seconds() / 60.0, 1)
+    return None
+
+
+def af_result(events, t0: datetime, cfg=None, now: datetime | None = None) -> dict | None:
+    """PS-314: the NINA #1 autofocus that answers the probe, from its event
+    history: the first run that started at most AF_SLACK_MIN before t0 and
+    did not end before t0 (NINA's own block AF counts, as does the forced
+    start AF). {"state": ok | bad | cut | open, "start", "end", "points",
+    "failed_event"}: the first ok run, else the newest other; None when
+    no such run yet."""
+    from photonscript.scheduler.af_stall import af_runs, judge
+    from photonscript.scheduler.stuck_loop import event_time
+    rows = []
+    for e in events if isinstance(events, list) else []:
+        if not isinstance(e, dict):
+            continue
+        t = event_time(cfg, e.get("Time"))
+        if t is not None:
+            rows.append({**e, "Time": t.isoformat()})
+    lo = t0 - timedelta(minutes=AF_SLACK_MIN)
+    found = None
+    for r in af_runs(rows):
+        if r["start"] < lo:
+            continue
+        end = r.get("end")
+        if end is not None and end < t0:
+            continue
+        v = judge(r, 3, now)
+        out = {"state": v, "start": r["start"], "end": end or r.get("last_t"),
+               "points": r.get("points"), "failed_event": r.get("failed_event")}
+        if v == "ok":
+            return out
+        found = out
+    return found
+
+
 def summarize(rows: list[dict]) -> dict:
     """Medians of a set of subs: ecc, hfr, the trail in pixels (scale 1:
-    only the ratio matters) and n."""
+    only the ratio matters), n and the filter(s)."""
     tr = [trail_arcsec(_num(r.get("hfr")), _num(r.get("ecc")), 1.0) for r in rows]
+    fs = sorted({str(r.get("filter") or "") for r in rows} - {""})
     return {"n": len(rows), "ecc": _med([_num(r.get("ecc")) for r in rows]),
             "hfr": _med([_num(r.get("hfr")) for r in rows]),
-            "trail_px": _med(tr, 2)}
+            "trail_px": _med(tr, 2), "filter": "/".join(fs) or None}
 
 
 def focus_fixed(cfg, pre_ecc, base: dict) -> bool:
@@ -232,6 +379,9 @@ def result_text(r: dict) -> str:
         nums.append(f"{r.get('double_s', 0):g} s ecc {dbl['ecc']:.2f}")
     if r.get("ratio") is not None:
         nums.append(f"trail x{r['ratio']:.2f}")
+    if (base.get("filter") and dbl.get("filter")
+            and base["filter"] != dbl["filter"]):
+        nums.append(f"{base['filter']} base vs {dbl['filter']} 2x subs")
     if r.get("af") and not r["af"].get("ok"):
         nums.append("AF did not finish")
     if r.get("why_incomplete"):

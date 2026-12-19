@@ -49,6 +49,11 @@ The safety net stays in NINA: every light SmartExposure keeps its HFR
 increase and temperature AF triggers (smart policy: the timed AF too),
 and NINA measures them from its own last AF, the one the gate checked.
 
+PS-314 force: force_af() makes the next AF gate answer RUN once (the
+RC16 elongation probe asks for an AF through a restart; with a good AF
+under reentry_af_skip_min old the gate would SKIP it). One shot: the gate
+that honors it clears it; it lapses after FORCE_AF_MAX_MIN anyway.
+
 reentry_optimize: off (no gates, the old sequence) | advise (every gate,
 always RUN, decisions logged) | af (default: the AF gate only) | on (AF +
 slew + center). Every decision is a run event kind "reentry" and a
@@ -87,6 +92,8 @@ MOTION_EVENTS = ("MOUNT-PARKED", "MOUNT-UNPARKED", "MOUNT-HOMED",
                  "MOUNT-BEFORE-FLIP", "MOUNT-AFTER-FLIP", "MOUNT-CENTER",
                  "MOUNT-DISCONNECTED")
 KIND = "reentry"
+FORCE_AF_FILE = "reentry_force_af.json"   # PS-314: <data_dir>/...
+FORCE_AF_MAX_MIN = 60.0
 
 # label -> {"t": naive UTC, "skip_center": bool, "why": str}
 _ACQUIRE: dict[str, dict] = {}
@@ -753,12 +760,62 @@ async def run_gate(cfg, kind: str, label: str = "", filter_name: str = "",
     return out
 
 
+def _force_path(cfg) -> Path:
+    return Path(getattr(cfg, "data_dir", ".")) / FORCE_AF_FILE
+
+
+def force_af(cfg, why: str, now: datetime | None = None,
+             minutes: float = FORCE_AF_MAX_MIN) -> None:
+    """PS-314: the next AF gate answers RUN (once), whatever the last AF."""
+    import json
+    now = now or datetime.utcnow()
+    p = _force_path(cfg)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({
+            "t": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "why": str(why),
+            "until": (now + timedelta(minutes=float(minutes))).strftime(
+                "%Y-%m-%dT%H:%M:%SZ")}), encoding="utf-8")
+    except OSError as e:
+        logger.warning("reentry force AF not written: %s", e)
+
+
+def clear_force_af(cfg) -> None:
+    try:
+        _force_path(cfg).unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("reentry force AF not cleared: %s", e)
+
+
+def forced_af(cfg, now: datetime | None = None) -> dict | None:
+    """The pending force ({t, why, until}) while it has not lapsed."""
+    import json
+    now = now or datetime.utcnow()
+    try:
+        d = json.loads(_force_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    try:
+        until = datetime.strptime(str(d.get("until")), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+    return d if until > now else None
+
+
 async def _af_gate(cfg, out: dict, io, now: datetime, filter_name: str):
     # PS-299: refresh the flaky focuser driver first, so the skip move or
     # the AF below talks to a live driver
     r = await refresh_focuser(cfg, io)
     if r is not None:
         out["refresh"] = r
+    f = forced_af(cfg, now)
+    if f is not None:   # PS-314: someone asked for a real AF: RUN, once
+        clear_force_af(cfg)
+        out.update(forced=True, would_skip=False,
+                   why=f"forced RUN: {f.get('why') or 'an AF was asked for'}")
+        return
     hist = await io.get("/event-history")
     info = await io.get("/equipment/focuser/info")
     info = info if isinstance(info, dict) else {}

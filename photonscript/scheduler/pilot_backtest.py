@@ -138,6 +138,11 @@ class ReplayIO(npil.PilotIO):
     async def nina1_autofocus(self, cfg):
         return False, "replay: nothing is sent"
 
+    async def nina1_events(self, cfg):
+        """PS-314: NINA #1's event history up to the replayed moment."""
+        return [e for t, e in _events(self.doc, "rc16")
+                if self.now is None or t <= self.now]
+
     async def piggy_af(self, cfg, armer):
         return False, "replay: nothing is sent"
 

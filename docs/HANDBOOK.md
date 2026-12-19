@@ -1887,13 +1887,28 @@ a time. `scheduler/elong_probe.py` (pure) + `night_pilot.probe` (the steps):
    ecc gate (`quality_eccentricity_max`, 0.65) up to
    `night_pilot_probe_ecc_hi` (0.80) and enough stars. Live guard, dark
    left and a pending pilot check hold it. `night_pilot_probe_per_night` (1).
-2. Autofocus between subs (direct AF).
-3. `night_pilot_probe_subs` (2) subs at the length. Round now (under the
-   gate, 0.05 better than before) after a finished AF: verdict **focus**, stop.
-4. Tonight-only override to 2x the length (capped by
-   `night_pilot_probe_max_s` and, unguided, `unguided_max_exposure_s`),
-   restart after the sub, 2 subs, then the length goes back and the RC16
-   restarts again.
+   PS-314: it also waits for a target whose plan window (`armer.plan`
+   targets) leaves time for the whole probe (`elong_probe.need_min`).
+2. Autofocus (PS-314): a restart after the current sub with the re-entry
+   gate forced to RUN the target's start AF once (`reentry.force_af`,
+   `<data_dir>/reentry_force_af.json`, lapses after 60 min), or NINA's own
+   AF when NINA #1 is in one already. Counted from NINA #1's event history:
+   any good AF that finishes after the probe asked (`elong_probe.af_result`).
+   No AF within the current sub + 30 min, or a failed one: recorded, the
+   probe goes on (no **focus** verdict). The direct AF between subs was
+   dropped here: it never once worked on a real night (the camera is idle
+   under a poll between subs inside a Smart Exposure; caught idle, NINA is
+   between filter blocks, "not in an imaging block").
+3. `night_pilot_probe_subs` (2) subs on the target after the AF, any one
+   filter at its normal length (the re-plan picks the filter). Round now
+   (under the gate, 0.05 better than before) after a finished AF: verdict
+   **focus**, stop.
+4. Tonight-only override: every RC16 filter of the target to 2x its own
+   length (capped by `night_pilot_probe_max_s` and, unguided,
+   `unguided_max_exposure_s`), restart after the sub, 2 subs in one filter
+   (the base filter is given `double_need_min` first, then any filter;
+   the report says when the filters differ), then the lengths go back and
+   the RC16 restarts again.
 5. Verdict from the trail ratio (2x over 1x): 1.3 or more **tracking**,
    under it **not tracking** (optics, wind or seeing). **incomplete** when a
    phase times out (the length is put back).
