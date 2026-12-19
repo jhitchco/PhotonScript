@@ -517,7 +517,9 @@ def _tonight_sequence_build(now_mode: bool = False) -> dict:
     for t in targets:
         t.start_guiding = preview_guided
     from photonscript.scheduler.target_planner import cap_unguided
-    cap_unguided(targets, getattr(config, "unguided_max_exposure_s", 300))  # PS-66
+    from photonscript.scheduler.elong_probe import cap_exempt
+    cap_unguided(targets, getattr(config, "unguided_max_exposure_s", 300),  # PS-66
+                 exempt=cap_exempt(config))                               # PS-314
     preview_dither = get_armer()._unguided_dither()                       # PS-66
     sequence = build_sequence_for_night(
         name=f"PhotonScript_{now.strftime('%Y%m%d')}",

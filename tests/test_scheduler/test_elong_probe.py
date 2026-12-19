@@ -21,6 +21,13 @@ from tests.test_scheduler.test_sub_ladder import (HEART, NIGHT, T, FakeArmer,
                                                   FakeIO, _cfg, _run, _sub)
 
 
+@pytest.fixture(autouse=True)
+def _exempt_reset(monkeypatch):
+    """PS-314: the probe's cap exemption is module state; each test starts
+    with none known and the import-time value comes back afterwards."""
+    monkeypatch.setattr(ep, "_EXEMPT", {})
+
+
 def cfg_(tmp_path, **kw):
     kw.setdefault("night_pilot_ladder_mode", "off")
     kw.setdefault("quality_eccentricity_max", 0.65)
@@ -118,13 +125,25 @@ def test_trigger_band_and_blocks(tmp_path):
 
 
 def test_double_length_caps(tmp_path):
-    cfg = cfg_(tmp_path, unguided_max_exposure_s=300.0)
-    assert ep.double_length(cfg, 120)[0] == 240
-    assert ep.double_length(cfg, 300)[0] is None       # unguided cap 300
+    # PS-314: the unguided cap no longer limits the probe's 2x subs
+    cfg = cfg_(tmp_path, unguided_max_exposure_s=60.0)
+    assert ep.double_length(cfg, 60)[0] == 120
+    assert ep.double_length(cfg, 300)[0] == 600
     assert ep.double_length(cfg, 300, guided=True)[0] == 600
-    assert ep.double_length(cfg, 200)[0] is None       # 300 is only 1.5x
+    assert ep.double_length(cfg, 600)[0] is None       # probe max 900: 1.5x
     cfg = cfg_(tmp_path, night_pilot_probe_max_s=400.0)
     assert ep.double_length(cfg, 300, guided=True)[0] is None
+    assert ep.double_length(cfg, 200)[0] == 400
+
+
+def test_shot_lengths_apply_the_unguided_cap(tmp_path):
+    cfg = cfg_(tmp_path, unguided_max_exposure_s=60.0)
+    goal = {"Ha": 240.0, "OIII": 600.0, "L": 45.0}
+    assert ep.shot_lengths(cfg, goal) == {"Ha": 60.0, "OIII": 60.0, "L": 45.0}
+    assert ep.shot_lengths(cfg, goal, guided=True) == goal
+    assert ep.double_lengths(cfg, ep.shot_lengths(cfg, goal))[0] == {
+        "Ha": 120.0, "OIII": 120.0, "L": 90.0}
+    assert ep.shot_lengths(cfg_(tmp_path, unguided_max_exposure_s=0.0), goal) == goal
 
 
 def test_verdict_from_trail_ratio():
@@ -525,3 +544,78 @@ def test_reentry_gate_honors_the_force_once(tmp_path):
         reentry.refresh_focuser = orig
     assert out["verdict"] == "RUN" and out["forced"] and "forced RUN" in out["why"]
     assert reentry.forced_af(cfg, T("03:10")) is None     # one shot
+
+
+# ------------------------------------------------- PS-314 unguided cap exempt
+
+def test_cap_unguided_keeps_only_the_probe_sets():
+    from photonscript.scheduler.target_planner import cap_unguided
+    from photonscript.shared.models import ExposurePlan, FilterType, NinaSequenceTarget
+
+    def plan(f, exp, count=10):
+        return ExposurePlan(filter_type=f, exposure_seconds=exp, count=count,
+                            acquired=0, gain=200, offset=256)
+
+    def tgt(name):
+        return NinaSequenceTarget(name=name, ra_hours=2.55, dec_degrees=61.5,
+                                  start_guiding=False,
+                                  exposures=[plan(FilterType.HA, 120),
+                                             plan(FilterType.OIII, 240)])
+    heart, other = tgt("Heart Nebula"), tgt("Soul Nebula")
+    ex = {"heartnebula": {"Ha": 120.0, "OIII": 120.0}}
+    notes = cap_unguided([heart, other], 60, exempt=ex)
+    ha, oiii = heart.exposures
+    assert (ha.exposure_seconds, ha.count) == (120, 10)      # the probe's 2x
+    assert (oiii.exposure_seconds, oiii.count) == (60, 40)   # not at 2x: capped
+    assert [e.exposure_seconds for e in other.exposures] == [60, 60]
+    assert any("kept (elongation probe)" in n for n in notes)
+    t = tgt("Heart Nebula")
+    cap_unguided([t], 60)                                    # no exempt: all capped
+    assert [e.exposure_seconds for e in t.exposures] == [60, 60]
+
+
+def test_unguided_cap_60_probe_shoots_120_and_exempts_only_then(tmp_path):
+    """Jeremy 2026-12-19: unguided cap 60 s, the probe exempt: base subs at
+    60 s, 2 subs at 120 s, exempt only in the double phase."""
+    cfg, armer, io, proj = _world(tmp_path, unguided_max_exposure_s=60.0)
+    io.store().update(proj.id, exposure_overrides={"Ha": 240.0})
+    _rc(cfg, "03:00", 3, 60, 0.70)
+    _tick(cfg, armer, io, "03:05")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["base_s"] == 60 and r["double_s"] == 120
+    io.af("03:06")
+    _tick(cfg, armer, io, "03:10")
+    assert ep.cap_exempt(cfg) == {}
+    _rc(cfg, "03:10", 2, 60, 0.70)
+    _tick(cfg, armer, io, "03:14")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["phase"] == "double" and r["double_s"] == 120
+    ov = io.store().projects[proj.id].exposure_overrides
+    assert ov == {"Ha": 120.0, "OIII": 120.0, "SII": 120.0}
+    assert ep.cap_exempt(cfg) == {"heartnebula": {"Ha": 120.0, "OIII": 120.0,
+                                                  "SII": 120.0}}
+    # a service restart mid-phase: the state file says
+    ep._EXEMPT = None
+    assert ep.cap_exempt(cfg, T("03:15"))["heartnebula"]["Ha"] == 120.0
+    _rc(cfg, "03:16", 2, 120, 0.72)
+    _tick(cfg, armer, io, "03:25")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "not_tracking" and r["phase"] == "done"
+    assert ep.cap_exempt(cfg) == {}
+    ep._EXEMPT = None
+    assert ep.cap_exempt(cfg, T("03:26")) == {}
+    assert io.store().projects[proj.id].exposure_overrides == {"Ha": 240.0}
+
+
+def test_exempt_cleared_when_the_double_phase_times_out(tmp_path):
+    cfg, armer, io, proj = _world(tmp_path, unguided_max_exposure_s=60.0)
+    _rc(cfg, "03:00", 3, 60, 0.70)
+    _tick(cfg, armer, io, "03:05")
+    io.af("03:06")
+    _tick(cfg, armer, io, "03:10")
+    _rc(cfg, "03:10", 2, 60, 0.70)
+    _tick(cfg, armer, io, "03:14")
+    assert ep.cap_exempt(cfg)
+    _tick(cfg, armer, io, "05:00")
+    r = npil.load_state(cfg, NIGHT)["probe"]["runs"][0]
+    assert r["verdict"] == "incomplete" and ep.cap_exempt(cfg) == {}

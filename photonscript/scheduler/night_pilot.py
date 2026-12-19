@@ -3150,8 +3150,11 @@ async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
         # PS-314: every RC16 filter of the target to 2x its own length, so
         # whichever filter the re-plan shoots next is a probe sub (12-09
         # only OIII went to 480 s; the re-plan shot Ha 240 s for an hour)
-        doubles, no = ep.double_lengths(cfg, _rc16_lengths(store, target),
-                                        bool(ctx.get("guided")))
+        # PS-314: 2x of the length NINA shoots (an unguided night's cap
+        # applied), so a 60 s cap gives 120 s probe subs
+        guided = bool(ctx.get("guided"))
+        doubles, no = ep.double_lengths(
+            cfg, ep.shot_lengths(cfg, _rc16_lengths(store, target), guided), guided)
         if not doubles:
             await _probe_finish(cfg, io, st, r, now, why_incomplete=(
                 "no filter can go to 2x: " + "; ".join(
@@ -3172,6 +3175,9 @@ async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
             return
         r.update(goal=target, prev_overrides=prev, doubles=doubles,
                  phase="double", phase_t=_iso(now), detail=detail + " for the probe")
+        # PS-314: the 2x subs keep their length past the unguided cap while
+        # the double phase runs (set before the restart re-plans)
+        ep.set_exempt(r.get("target"), doubles)
         _restart_into(r, "double")
         await _restart(cfg, armer, r, now)
         if r.get("status") == "failed":
@@ -3263,6 +3269,8 @@ async def _probe_restart_ok(cfg, armer, io, st, r, now) -> bool:
 
 async def _probe_restore(cfg, armer, io, st, r, now) -> None:
     """Put the normal length back and restart after the current sub."""
+    from photonscript.scheduler import elong_probe as ep
+    ep.clear_exempt()   # PS-314: the cap is back before the restore re-plan
     _undo_ladder_length(st, io.store(), r.get("goal"), r.get("prev_overrides"))
     e = None
     try:
@@ -3281,6 +3289,7 @@ async def _probe_restore(cfg, armer, io, st, r, now) -> None:
 
 async def _probe_finish(cfg, io, st, r, now, why_incomplete: str | None = None) -> None:
     from photonscript.scheduler import elong_probe as ep
+    ep.clear_exempt()
     if why_incomplete:
         r["verdict"] = "incomplete"
         r["why_incomplete"] = str(why_incomplete)
