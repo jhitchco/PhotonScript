@@ -938,6 +938,19 @@ class PilotIO:
         res = await direct_af(get, tree)
         return bool(res.get("ok")), str(res.get("detail") or "")
 
+    async def nina1_events(self, cfg):
+        """PS-314: NINA #1's /event-history rows (the probe's AF check), or
+        None when NINA cannot be read."""
+        from photonscript.scheduler.nina_watchdog import rig_base
+        from photonscript.scheduler.night_pause import nina_get
+        base = rig_base(cfg, "rc16")
+        if not base:
+            return None
+        try:
+            return await nina_get(base, "/event-history", timeout=20.0)
+        except Exception:  # noqa: BLE001
+            return None
+
     async def piggy_af(self, cfg, armer) -> tuple[bool, str]:
         """Piggy-600 AF: stop NINA #2 after its sub (PS-64 night_pause),
         wait until it reads idle, re-dispatch the companion (its image pass
@@ -2941,12 +2954,19 @@ async def _probe_start(cfg, armer, io, st, ctx, now, m) -> list[dict]:
     why = live_guard(cfg, armer, {"running": running,
                                   "target": target or ctx.get("target"),
                                   "phd2": ctx.get("phd2")})
+    need = ep.need_min(cfg, trig["base_s"], trig["double_s"])
     if why is None:
-        need = (s["subs"] * (trig["base_s"] + trig["double_s"] + 120)
-                + 2 * trig["base_s"]) / 60.0 + 3 * PROBE_SLACK_MIN
         left = _dark_left_min(armer, now)
+        if left is not None and left < need + PROBE_SLACK_MIN:
+            why = (f"only {max(0, int(left))} min of dark left (needs "
+                   f"~{need + PROBE_SLACK_MIN:.0f})")
+    if why is None:
+        # PS-314: 12-13 / 12-14 the plan moved on to the next target after
+        # one 2x sub; start only where the whole probe fits
+        left = ep.window_left_min(getattr(armer, "plan", None), trig["target"], now)
         if left is not None and left < need:
-            why = f"only {max(0, int(left))} min of dark left (needs ~{need:.0f})"
+            why = (f"only {int(left)} min left on {trig['target']} in "
+                   f"tonight's plan (the probe needs ~{need:.0f})")
     if why is None:
         pend_a = [a for a in st.get("actions") or [] if a.get("kind") == "act"
                   and a.get("rig") == "rc16" and a.get("result") is None
@@ -2965,11 +2985,12 @@ async def _probe_start(cfg, armer, io, st, ctx, now, m) -> list[dict]:
          "phase_t": _iso(now), **trig, "af": None, "base": None, "double": None,
          "verdict": None, "detail": ""}
     P["runs"].append(r)
-    _job(r, io.nina1_autofocus(cfg))
+    how = await _probe_af_request(cfg, armer, r, running, now)
     msg = (f"Night pilot: RC16 elongation probe started on {trig['target']} "
-           f"{trig['filter']}: {trig['why']}. Autofocus now, then "
-           f"{s['subs']} subs at {trig['base_s']:g} s and {s['subs']} at "
-           f"{trig['double_s']:g} s to tell focus, tracking and optics apart")
+           f"{trig['filter']}: {trig['why']}. Autofocus now ({how}), then "
+           f"{s['subs']} subs at the normal length and {s['subs']} at "
+           f"2x ({trig['base_s']:g} -> {trig['double_s']:g} s) to tell focus, "
+           "tracking and optics apart")
     _probe_event(cfg, st, now, "start", msg, aid=r["id"])
     await io.notify(cfg, msg + ".", priority=0, kind="story",
                     fact=f"probe:{st['night']}:{r['id']}")
@@ -2981,43 +3002,144 @@ def _probe_age_min(r: dict, now: datetime) -> float:
     return (now - t).total_seconds() / 60.0
 
 
+async def _probe_af_request(cfg, armer, r: dict, running, now) -> str:
+    """PS-314: ask for the probe's autofocus. NINA #1 already in an
+    autofocus: that one answers. Else a restart after the current sub with
+    the re-entry gate forced to RUN the target's start AF (the direct AF
+    between subs never once worked: the camera is idle for under a poll
+    between subs, and when caught idle NINA is between filter blocks)."""
+    from photonscript.scheduler import reentry
+    r["af_t0"] = _iso(now)
+    if any("autofocus" in str(n).lower() for n in running or []):
+        r["af_how"] = "NINA #1 is in an autofocus now"
+        return r["af_how"]
+    reentry.force_af(cfg, f"RC16 elongation probe {r['id']}", now)
+    _restart_into(r, "af")
+    await _restart(cfg, armer, r, now)
+    r["af_how"] = "restart after the current sub, start AF forced"
+    return r["af_how"]
+
+
+async def _probe_af_step(cfg, armer, io, st, r, now) -> None:
+    """PS-314: wait for a NINA #1 autofocus that finishes after the probe
+    asked (event history), then the base phase. A failed or missing AF is
+    recorded and the probe goes on (no "focus" verdict without a good AF)."""
+    from photonscript.scheduler import elong_probe as ep
+    from photonscript.scheduler import reentry
+    s = ep.settings(cfg)
+    if r.get("status") == "pending":
+        await _probe_restart_ok(cfg, armer, io, st, r, now)
+        if r.get("status") == "pending":
+            return
+    base_t = now
+    if r.get("status") == "failed":
+        ok, detail = False, f"no restart for the autofocus ({r.get('detail')})"
+    else:
+        fn = getattr(io, "nina1_events", None)
+        ev = (await fn(cfg)) if fn is not None else None
+        t0 = _parse_t(r.get("af_t0") or r.get("t")) or now
+        res = ep.af_result(ev, t0, cfg, now)
+        state = (res or {}).get("state")
+        if state == "ok":
+            base_t = res["end"] or now
+            ok, detail = True, (f"NINA #1 autofocus finished {_hm(cfg, base_t)} "
+                                f"({res.get('points')} points)")
+        elif state in ("bad", "cut"):
+            ok, detail = False, ("NINA #1 autofocus "
+                                 + ("cut short" if state == "cut" else "failed")
+                                 + (f" ({res['failed_event']})" if res.get("failed_event")
+                                    else f" ({res.get('points')} points)"))
+        else:
+            limit = r["base_s"] / 60.0 + ep.AF_WAIT_MIN
+            if _probe_age_min(r, now) <= limit:
+                return
+            ok, detail = False, (f"no autofocus finished on NINA #1 within "
+                                 f"{limit:.0f} min"
+                                 + ("" if ev is not None else " (event history unreadable)"))
+    reentry.clear_force_af(cfg)
+    r["af"] = {"ok": bool(ok), "detail": str(detail or ""), "t": _iso(now)}
+    r.update(phase="base", phase_t=_iso(base_t))
+    _probe_event(cfg, st, now, "af", "Night pilot: RC16 elongation probe "
+                 f"autofocus {'finished' if ok else 'did not finish'}"
+                 f"{': ' + str(detail) if detail else ''}; now "
+                 f"{s['subs']} subs on {r.get('target')} at the normal length",
+                 aid=r["id"])
+
+
+def _rc16_lengths(store, target) -> dict:
+    """{filter: length now} for the goal's RC16 plans (override or plan)."""
+    from photonscript.scheduler.integrations import resolve_project
+    try:
+        proj = resolve_project(target, store.projects.values()) if target else None
+    except Exception:  # noqa: BLE001
+        proj = None
+    if proj is None:
+        return {}
+    ov = dict(proj.exposure_overrides or {})
+    out = {}
+    for p in _rc16_plans(proj):
+        fv = p.filter_type.value
+        out[fv] = float(ov.get(fv) or p.exposure_seconds)
+    return out
+
+
+def apply_probe_lengths(st: dict, store, target: str | None,
+                        to_s: dict) -> tuple[bool, str, dict | None]:
+    """PS-314: the probe's tonight-only, ledgered goal override: each RC16
+    filter in to_s ({filter: s}) to its own 2x length (reverted at dawn
+    like a ladder step). (ok, detail, the overrides before)."""
+    from photonscript.scheduler.integrations import resolve_project
+    proj = resolve_project(target, store.projects.values()) if target else None
+    if proj is None:
+        return False, f"no goal for target {target!r}", None
+    prev = dict(proj.exposure_overrides or {})
+    new = dict(prev)
+    changed = []
+    for p in _rc16_plans(proj):
+        fv = p.filter_type.value
+        if fv not in to_s:
+            continue
+        cur = float(new.get(fv) or p.exposure_seconds)
+        new[fv] = float(to_s[fv])
+        changed.append(f"{fv} {cur:g} -> {float(to_s[fv]):g} s")
+    if not changed:
+        return False, f"{proj.target.name}: no RC16 filter to double", None
+    e = _ledger_entry(st, proj)
+    store.update(proj.id, exposure_overrides=new)
+    e["applied_overrides"] = dict(new)
+    e["changes"].append({"what": "elongation probe", "rig": "rc16",
+                         "filters": changed})
+    e["reverted"] = False
+    return True, f"{proj.target.name}: " + ", ".join(changed), prev
+
+
 async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
     from photonscript.scheduler import elong_probe as ep
     s = ep.settings(cfg)
     subs = ctx.get("subs") or []
     ph = r.get("phase")
     if ph == "af":
-        task = MONITOR.jobs.get(r["id"])
-        if task is not None and not task.done() and _probe_age_min(r, now) <= JOB_TIMEOUT_MIN:
-            return
-        if task is None and _probe_age_min(r, now) < 1:
-            return
-        if task is not None and task.done():
-            MONITOR.jobs.pop(r["id"], None)
-            res = task.result()
-            ok, detail = res if isinstance(res, tuple) else (bool(res), "")
-        else:
-            ok, detail = False, ("the autofocus job was lost (service restart?) "
-                                 "or timed out")
-        r["af"] = {"ok": bool(ok), "detail": str(detail or ""), "t": _iso(now)}
-        r.update(phase="base", phase_t=_iso(now))
-        _probe_event(cfg, st, now, "af", "Night pilot: RC16 elongation probe "
-                     f"autofocus {'finished' if ok else 'did not finish'}"
-                     f"{': ' + str(detail) if detail else ''}; now "
-                     f"{s['subs']} subs at {r['base_s']:g} s", aid=r["id"])
+        await _probe_af_step(cfg, armer, io, st, r, now)
         return
     if ph == "base":
-        rows = ep.phase_rows(subs, _parse_t(r.get("phase_t")), r.get("filters") or r.get("filter"),
-                             r.get("base_s"))
-        if len(rows) < s["subs"]:
-            limit = s["subs"] * (r["base_s"] + 60) / 60.0 + r["base_s"] / 60.0 \
+        # PS-314: any one filter of the target at its normal length (12-10
+        # the sequence moved from G 120 s to its L 180 s block right as the
+        # probe started, and it waited for G 120 s subs that never came)
+        rows = ep.target_rows(subs, _parse_t(r.get("phase_t")), r.get("target"))
+        filt, length, use = ep.complete_group(rows, s["subs"],
+                                              r.get("filters") or [r.get("filter")])
+        if filt is None:
+            longest = max(float(r["base_s"]), 300.0)
+            limit = (s["subs"] * (longest + 60) + r["base_s"]) / 60.0 \
                 + PROBE_SLACK_MIN
             if _probe_age_min(r, now) > limit:
                 await _probe_finish(cfg, io, st, r, now, why_incomplete=(
-                    f"no {s['subs']} subs at {r['base_s']:g} s after the AF "
+                    f"no {s['subs']} subs on {r.get('target')} after the AF "
                     f"within {limit:.0f} min"))
             return
-        r["base"] = ep.summarize(rows[:s["subs"]])
+        r["base"] = ep.summarize(use)
+        r.setdefault("trigger_filter", r.get("filter"))
+        r.update(filter=filt, base_filter=filt, base_s=length)
         if (r.get("af") or {}).get("ok") and ep.focus_fixed(cfg, r.get("pre_ecc"), r["base"]):
             r["verdict"] = "focus"
             await _probe_finish(cfg, io, st, r, now)
@@ -3025,14 +3147,31 @@ async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
         store = io.store()
         target = _goal_target(store, r.get("target"), ctx.get("target"),
                               ctx.get("last_target"))
-        ok, detail, prev = apply_ladder_length(st, store, target, "rc16",
-                                               r["base_s"], r["double_s"],
-                                               r.get("filters") or [r.get("filter")])
+        # PS-314: every RC16 filter of the target to 2x its own length, so
+        # whichever filter the re-plan shoots next is a probe sub (12-09
+        # only OIII went to 480 s; the re-plan shot Ha 240 s for an hour)
+        doubles, no = ep.double_lengths(cfg, _rc16_lengths(store, target),
+                                        bool(ctx.get("guided")))
+        if not doubles:
+            await _probe_finish(cfg, io, st, r, now, why_incomplete=(
+                "no filter can go to 2x: " + "; ".join(
+                    f"{k} {v}" for k, v in no.items()) if no else
+                f"no RC16 filters for {target!r}"))
+            return
+        r["double_s"] = doubles.get(filt) or max(doubles.values())
+        need = ep.double_need_min(cfg, length, r["double_s"])
+        left = ep.window_left_min(getattr(armer, "plan", None), r.get("target"), now)
+        if left is not None and left < need:
+            await _probe_finish(cfg, io, st, r, now, why_incomplete=(
+                f"only {int(left)} min left on {r.get('target')} for "
+                f"{s['subs']} subs at 2x (needs ~{need:.0f})"))
+            return
+        ok, detail, prev = apply_probe_lengths(st, store, target, doubles)
         if not ok:
             await _probe_finish(cfg, io, st, r, now, why_incomplete=detail)
             return
-        r.update(goal=target, prev_overrides=prev, phase="double",
-                 phase_t=_iso(now), detail=detail + " for the probe")
+        r.update(goal=target, prev_overrides=prev, doubles=doubles,
+                 phase="double", phase_t=_iso(now), detail=detail + " for the probe")
         _restart_into(r, "double")
         await _restart(cfg, armer, r, now)
         if r.get("status") == "failed":
@@ -3040,25 +3179,36 @@ async def _probe_step(cfg, armer, io, st, r, ctx, now) -> None:
             await _probe_finish(cfg, io, st, r, now, why_incomplete=r.get("detail"))
             return
         _probe_event(cfg, st, now, "double", f"Night pilot: RC16 elongation "
-                     f"probe: after AF {r['base_s']:g} s ecc {r['base']['ecc']}; "
-                     f"now {s['subs']} subs at {r['double_s']:g} s ({detail})",
-                     aid=r["id"])
+                     f"probe: after AF {filt} {length:g} s ecc {r['base']['ecc']}; "
+                     f"now {s['subs']} subs at 2x ({detail})", aid=r["id"])
         return
     if ph == "double":
         if not await _probe_restart_ok(cfg, armer, io, st, r, now):
             return
-        rows = ep.phase_rows(subs, _parse_t(r.get("phase_t")), r.get("filters") or r.get("filter"),
-                             r.get("double_s"))
-        if len(rows) < s["subs"]:
-            limit = (s["subs"] * (r["double_s"] + 60) + r["base_s"]) / 60.0 \
+        doubles = r.get("doubles") or {f: r.get("double_s") for f in
+                                       (r.get("filters") or [r.get("filter")])}
+        rows = ep.target_rows(subs, _parse_t(r.get("phase_t")), r.get("target"),
+                              lengths=doubles)
+        bf = r.get("base_filter") or r.get("filter")
+        filt, length, use = ep.complete_group(rows, s["subs"], [bf])
+        if filt is not None and filt != bf and bf in doubles and \
+                _probe_age_min(r, now) <= ep.double_need_min(
+                    cfg, r["base_s"], doubles[bf]):
+            # another filter got there first: give the base filter its
+            # turn (a same-filter ratio), then take what there is
+            filt = None
+        if filt is None:
+            longest = max(float(v) for v in doubles.values())
+            limit = (s["subs"] * (longest + 60) + r["base_s"]) / 60.0 \
                 + RESTART_FOLLOW_MIN + PROBE_SLACK_MIN
             if _probe_age_min(r, now) > limit:
                 await _probe_restore(cfg, armer, io, st, r, now)
                 await _probe_finish(cfg, io, st, r, now, why_incomplete=(
-                    f"no {s['subs']} subs at {r['double_s']:g} s within "
-                    f"{limit:.0f} min"))
+                    f"no {s['subs']} subs at 2x on {r.get('target')} "
+                    f"within {limit:.0f} min"))
             return
-        r["double"] = ep.summarize(rows[:s["subs"]])
+        r["double"] = ep.summarize(use)
+        r.update(double_filter=filt, double_s=length)
         r.update(ep.verdict(r["base"], r["double"]))
         await _probe_restore(cfg, armer, io, st, r, now)
         await _probe_finish(cfg, io, st, r, now)
@@ -3093,6 +3243,9 @@ async def _probe_restart_ok(cfg, armer, io, st, r, now) -> bool:
     if out in (None, "retried"):
         return False
     r["status"] = "failed"
+    if r.get("phase") == "af":   # PS-314: the AF step records it and goes on
+        r["detail"] = out
+        return False
     if r.get("phase") == "double":
         _undo_ladder_length(st, io.store(), r.get("goal"), r.get("prev_overrides"))
         await _probe_finish(cfg, io, st, r, now, why_incomplete=out)
