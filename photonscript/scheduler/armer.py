@@ -2616,7 +2616,9 @@ class Armer:
         # PS-66: unguided targets get the sub-length cap (same integration).
         # Here, after guiding is resolved, so fallback_unguided's re-dispatch
         # is capped too.
-        cap_unguided(targets, getattr(self.config, "unguided_max_exposure_s", 300))
+        from photonscript.scheduler.elong_probe import cap_exempt
+        cap_unguided(targets, getattr(self.config, "unguided_max_exposure_s", 300),
+                     exempt=cap_exempt(self.config))   # PS-314: the probe's 2x subs
         if self._fallback_night and self._fallback_night == self.plan.get("night_of"):
             # PS-156: the fallback's remainder, per filter at the proven length
             from photonscript.scheduler.guide_fallback import cap_targets

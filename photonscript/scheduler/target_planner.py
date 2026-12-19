@@ -350,15 +350,22 @@ def piggy_hold_exposure(proj: ImagingProject, nb_ok: bool = True) -> Optional[Ex
         "hdr_short_count": 0, "hdr_short_acquired": 0})
 
 
-def cap_unguided(targets, cap_s) -> list[str]:
+def cap_unguided(targets, cap_s, exempt: dict | None = None) -> list[str]:
     """PS-66: cap sub length on every UNGUIDED target (start_guiding False) at
     cap_s seconds (config unguided_max_exposure_s; 0 or None = off), keeping
     the same integration: a long set over the cap becomes cap_s x
     ceil(owed * old / cap_s). HDR short sets under the cap are untouched.
     Guided targets, focus-calibration and tracking-test targets are left
     alone. Edits the targets' exposure lists in place (they are per-night
-    copies from plan_night_sequence) and returns one note per capped set."""
+    copies from plan_night_sequence) and returns one note per capped set.
+
+    PS-314 exempt ({target key: {filter: seconds}}, elong_probe.cap_exempt):
+    the RC16 elongation probe's 2x subs, a set of that target and filter at
+    exactly that length, keep their length while the probe's double phase
+    runs."""
     import math
+
+    from photonscript.shared.target_names import target_key
     try:
         cap = float(cap_s or 0)
     except (TypeError, ValueError):
@@ -371,9 +378,16 @@ def cap_unguided(targets, cap_s) -> list[str]:
                 or getattr(t, "tracking_test", False)):
             continue
         capped = []
+        ex = (exempt or {}).get(target_key(getattr(t, "name", ""))) or {}
         for e in t.exposures:
             upd = {}
             owed = e.count - e.acquired
+            keep = ex.get(e.filter_type.value)
+            if keep is not None and abs(float(e.exposure_seconds) - float(keep)) < 0.5:
+                notes.append(f"{t.name} {e.filter_type.value}: {owed}x"
+                             f"{e.exposure_seconds:.0f}s kept (elongation probe)")
+                capped.append(e)
+                continue
             if e.exposure_seconds > cap and owed > 0:
                 upd.update(exposure_seconds=cap, acquired=0, acquired_s=0.0,
                            count=math.ceil(owed * e.exposure_seconds / cap - 1e-9))

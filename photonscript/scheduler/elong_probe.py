@@ -33,6 +33,11 @@ subs that are failing, at the moment they fail:
     start     only when the target's plan window leaves need_min for the
               whole probe (PS-314: 12-13 and 12-14 the plan moved on to
               the next target after one 2x sub)
+    cap       PS-314 (Jeremy, 2026-12-19: "Exempt"): the 2x subs are exempt
+              from unguided_max_exposure_s while the double phase runs
+              (cap_exempt, read by target_planner.cap_unguided); 2x is
+              taken of the length actually shot (the capped one), so a
+              60 s cap gives 2 subs at 120 s. Everything else stays capped.
     verdict   the median trail of the 2x subs over the 1x subs
               (optics_vs_tracking.trail_arcsec; the pixel scale cancels):
               FLAT_RATIO_MAX (1.3) or more = "tracking" (the trail grows
@@ -133,13 +138,12 @@ def lights(subs: list[dict]) -> list[dict]:
 
 def double_length(cfg, base_s: float, guided: bool = False) -> tuple[float | None, str]:
     """(the probe's long length, why not). 2x the base, capped by
-    night_pilot_probe_max_s and, on an unguided night, the unguided cap
-    (longer subs would be split by cap_unguided and never land)."""
+    night_pilot_probe_max_s only: PS-314 exempts the probe's 2x subs from
+    the unguided cap (cap_exempt keeps cap_unguided from splitting them).
+    `guided` is kept for the callers."""
     s = settings(cfg)
     want = 2.0 * float(base_s)
     cap = s["max_s"] if s["max_s"] > 0 else want
-    if not guided and s["unguided_cap"] > 0:
-        cap = min(cap, s["unguided_cap"])
     to = min(want, cap)
     if to < DOUBLE_MIN_RATIO * float(base_s) - 0.5:
         return None, (f"2x {base_s:g} s is over the {cap:g} s cap; "
@@ -254,6 +258,20 @@ def complete_group(rows: list[dict], n: int, prefer=None):
     return filt, float(length), rows_
 
 
+def shot_lengths(cfg, lengths: dict, guided: bool = False) -> dict:
+    """PS-314: {filter: the length NINA shoots}: on an unguided night the
+    goal length capped by unguided_max_exposure_s (cap_unguided splits
+    longer subs), else the goal length."""
+    cap = settings(cfg)["unguided_cap"]
+    out = {}
+    for f, v in (lengths or {}).items():
+        x = _num(v)
+        if not x:
+            continue
+        out[str(f)] = min(x, cap) if (not guided and cap > 0) else x
+    return out
+
+
 def double_lengths(cfg, lengths: dict, guided: bool = False) -> tuple[dict, dict]:
     """PS-314: ({filter: 2x its length}, {filter: why not}) for every RC16
     filter of the target (12-09 only OIII went to 480 s and the re-plan
@@ -269,6 +287,56 @@ def double_lengths(cfg, lengths: dict, guided: bool = False) -> tuple[dict, dict
         else:
             to[str(f)] = float(d)
     return to, why
+
+
+# --------------------------------------------------------------------------
+# PS-314: the 2x subs are exempt from the unguided cap (double phase only)
+# --------------------------------------------------------------------------
+
+# None: not known in this process yet (a service restart): the night
+# pilot's state file says; {}: no probe in its double phase. The night
+# pilot sets it before the 2x restart and clears it before the restore
+# restart, so a re-plan inside the restart call sees the right one.
+_EXEMPT: dict | None = None
+
+
+def set_exempt(target, doubles: dict) -> None:
+    from photonscript.scheduler import sub_ladder as sl
+    global _EXEMPT
+    _EXEMPT = {sl._tkey(target): {str(k): float(v) for k, v in (doubles or {}).items()}}
+
+
+def clear_exempt() -> None:
+    global _EXEMPT
+    _EXEMPT = {}
+
+
+def _exempt_from_state(cfg, now: datetime | None) -> dict:
+    from photonscript.scheduler import night_pilot as npil
+    from photonscript.scheduler import sub_ladder as sl
+    from photonscript.shared.phd2_store import night_of
+    now = now or datetime.utcnow()
+    try:
+        st = npil.load_state(cfg, night_of(cfg, now))
+    except Exception:  # noqa: BLE001
+        return {}
+    r = npil.probe_active(st)
+    if (r is None or r.get("phase") != "double" or r.get("restored")
+            or not r.get("doubles")):
+        return {}
+    return {sl._tkey(r.get("target")): {str(k): float(v)
+                                       for k, v in r["doubles"].items()}}
+
+
+def cap_exempt(cfg, now: datetime | None = None) -> dict:
+    """{target key: {filter: the probe's 2x length}} that cap_unguided
+    leaves alone: the probe in its double phase, else {}. Never raises."""
+    try:
+        if _EXEMPT is not None:
+            return {k: dict(v) for k, v in _EXEMPT.items()}
+        return _exempt_from_state(cfg, now)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def need_min(cfg, base_s: float, double_s: float) -> float:

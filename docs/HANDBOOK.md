@@ -1908,7 +1908,14 @@ a time. `scheduler/elong_probe.py` (pure) + `night_pilot.probe` (the steps):
    `unguided_max_exposure_s`), restart after the sub, 2 subs in one filter
    (the base filter is given `double_need_min` first, then any filter;
    the report says when the filters differ), then the lengths go back and
-   the RC16 restarts again.
+   the RC16 restarts again. Unguided cap (Jeremy, 2026-12-19, "Exempt"):
+   the 2x is taken of the length NINA shoots (`elong_probe.shot_lengths`:
+   the goal length capped by `unguided_max_exposure_s`), and those 2x sets
+   are exempt from the cap while the double phase runs
+   (`elong_probe.cap_exempt` -> `target_planner.cap_unguided(exempt=)`,
+   from the armer's re-plan, the /api/tonight preview and the CLI). With
+   the cap at 60 s that is 2 subs at 120 s once a night; everything else
+   stays capped, and the exemption is cleared before the restore restart.
 5. Verdict from the trail ratio (2x over 1x): 1.3 or more **tracking**,
    under it **not tracking** (optics, wind or seeing). **incomplete** when a
    phase times out (the length is put back).

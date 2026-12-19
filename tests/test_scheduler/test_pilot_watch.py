@@ -45,6 +45,9 @@ def T(hm: str) -> datetime:
 
 def _cfg(tmp_path, **kw):
     kw.setdefault("observatory_tz", "America/Denver")
+    # PS-314: the elongation probe (test_elong_probe.py) is exempt from the
+    # unguided cap now, so it would start on these tests' 300 s subs
+    kw.setdefault("night_pilot_probe_mode", "off")
     kw.setdefault("piggyback_enabled", True)
     return PhotonScriptConfig(_env_file=None, data_dir=str(tmp_path),
                               image_watch_dir=str(tmp_path / "fits"),
