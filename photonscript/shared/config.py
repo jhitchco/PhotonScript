@@ -1738,6 +1738,11 @@ class PhotonScriptConfig(BaseSettings):
                                   # PS_REMOTE_CLI_TOKEN in the scope PC's .env
                                   # (and the desktop's, for the client) by
                                   # hand; never via the dashboard config editor
+    # --- Admin API (/api/admin/*, scheduler/admin_auth.py, PS-316) ---
+    admin_token: str = ""  # shared secret for the admin API; "" = use
+                           # remote_cli_token. Set PS_ADMIN_TOKEN by hand in the
+                           # scope PC's .env and the desktop's (16+ characters);
+                           # never via the dashboard config editor
 
     # --- Screen snapshots (<data_dir>/screen, scheduler/screen_snapshot.py) ---
     screen_keep_count: int = 200  # each save prunes older snapshots, keeping

@@ -2844,6 +2844,41 @@ the sky could not fill it at the 30 s cap. Now:
 - **Check it**: `GET /api/calibration/sky-flats?night=` (model, stored plans
   and their reports, a preview of tonight's plan).
 
+### Admin API: /api/admin/* (PS-316 / PS-317, 2026-12-20)
+
+One token-checked router for running the scope PC from the desktop
+(`photonscript scope ...`, PS-315). Token: `PS_ADMIN_TOKEN` (16+ characters)
+in the scope PC's .env, else `PS_REMOTE_CLI_TOKEN`; the desktop sends
+`PS_ADMIN_TOKEN` when its .env has one, else `PS_REMOTE_CLI_TOKEN`, in the
+`X-PhotonScript-Token` header. Wrong token = 401; no token configured = 403;
+10 wrong tokens in a minute from one address = 429 for that minute. Every
+call, allowed or refused, goes to `<data_dir>\admin\audit.jsonl` (caller
+address and Tailscale login, never the token). The dashboard's own write
+routes (/api/config, /api/arm, ...) stay token-free behind the PS-60
+firewall, since the browser dashboard posts to them.
+
+- `GET /api/admin/whoami`, `GET /api/admin/audit?limit=`
+- `POST /api/admin/service/restart {"force": false}` (PS-317): restart
+  PhotonScript WITHOUT pulling code. It drops the supervisor's RESTART
+  marker and stops gracefully with exit 0, so the supervisor starts it again
+  at once (no alert, no crash count; self-update runs only on exit 42).
+  Goes ahead while ARMED and PAUSED_* (restore() reattaches the night;
+  Jeremy, 2026-12-20: "A restart should not be refused if it's armed").
+  RUNNING / WATCHING and a grading job writing need `force: true`. Refused
+  even with force when no supervisor runs (the service would stay down).
+  The only code-pulling restart is still `/api/update` (deploy.ps1).
+- `GET /api/admin/logs?source=&lines=`: service, supervisor, wrapper,
+  reboot-recovery, observatory-apps, claude-session (all under
+  `<data_dir>\logs`; a fixed list, no caller-chosen paths)
+- `GET /api/admin/update-state`: `<data_dir>\update_state.json`
+- `GET /api/admin/tasks`: the scheduled tasks outside `\Microsoft\`
+- `POST /api/admin/tasks/action {"name", "action": run|end|enable|disable}`
+- `POST /api/admin/tasks/install {"script": "install-<x>.ps1", "args": [...]}`:
+  runs one of this checkout's `deploy\install-*.ps1` scripts (how scheduled
+  tasks are added; Jeremy, 2026-12-20: "it should be able to add scheduled
+  tasks"). Scripts that need elevation fail from the service (it runs as
+  jeremy, not elevated); the reply carries their output and exit code.
+
 ## 5. File transfer: Syncthing
 
 How images get from the scope to the desktop - the bridge between capture

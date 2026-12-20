@@ -3964,6 +3964,8 @@ from photonscript.scheduler.routers import remote_cli as _remote_cli_router  # n
 app.include_router(_remote_cli_router.router)   # remote CLI (2026-10-14)
 from photonscript.scheduler.routers import screen as _screen_router  # noqa: E402
 app.include_router(_screen_router.router)   # screen snapshot (2026-10-18)
+from photonscript.scheduler.routers import admin as _admin_router  # noqa: E402
+app.include_router(_admin_router.router)   # PS-316 / PS-317 admin API
 from photonscript.scheduler.routers import reentry as _reentry_router  # noqa: E402
 app.include_router(_reentry_router.router)   # re-entry gates (2026-10-15)
 from photonscript.scheduler.routers import disk as _disk_router  # noqa: E402
