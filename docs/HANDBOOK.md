@@ -3529,6 +3529,16 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
       email or arms
     * `photonscript scope run -- <command>` - the remote CLI (same as
       `photonscript remote`)
+    * admin API (PS-316 / PS-317, section 4 "Admin API"): `scope restart
+      --yes` (no code pull; goes ahead while ARMED / PAUSED, `--force` while
+      RUNNING), `scope tasks`, `scope task run|end|enable|disable NAME --yes`,
+      `scope task-install install-<x>.ps1 --yes -- <args>`, `scope admin-logs
+      -s supervisor|wrapper|reboot-recovery|observatory-apps|claude-session`,
+      `scope audit`
+    * `photonscript scope claude-status` - is the scope Claude session up
+      (PS-318 keepalive, MAINTENANCE.md); exit 0 only when up and fresh.
+      Message that session as `[msg YYYY-MM-DD-n] ...` and expect a reply
+      starting `ACK <id>`; no ACK in 10 min = not delivered
   It tries PS_REMOTE_CLI_URL, PS_SCOPE_URL, then PS_DEPLOY_URL from .env, and
   sends PS_ADMIN_TOKEN (else PS_REMOTE_CLI_TOKEN) only in the
   X-PhotonScript-Token header. Exit 2 = unreachable or refused, 1 = an HTTP
