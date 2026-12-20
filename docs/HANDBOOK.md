@@ -103,6 +103,8 @@ Check a pending update on the scope without switching: `photonscript self-update
   runs deploy.ps1 only when Jeremy says so in the session (2026-11-30).
 - Scope commit hashes can differ from desktop after rebases - verify by the
   version stamp on the dashboard header, not by hash equality.
+- `photonscript scope status` (PS-315) says whether the scope runs behind
+  origin/main, i.e. whether a merge is still waiting for deploy.ps1.
 
 ## 4. Nightly automation flow
 
@@ -3458,9 +3460,10 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `claude/remote-telescope-orchestration-gjIWc` (928 commits behind) and its
   CLAUDE.md no longer apply; branch from `origin/main`.
 - SCOPE PC SESSION: a remote Claude Code session named "scope pc - image the
-  sky" runs on the scope PC itself. Use it for anything that has to happen on
-  that machine (logs, NINA / PHD2 / TheSky state, files under `C:\astro`,
-  `photonscript status`). Message it rather than guessing from the desktop. It
+  sky" runs on the scope PC itself. Use it for what the API cannot do (TheSky
+  dialogs, Windows UI, files under `C:\astro` the API does not serve); read
+  settings, logs, reports and state with `photonscript scope` first (PS-315).
+  Message it rather than guessing from the desktop. It
   is not a deploy path: code still reaches the scope only via `deploy.ps1`.
 - TESTS: `.venv\Scripts\python.exe -m pytest -q` from the repo root (the same
   gate deploy.ps1 runs; the system python has no pytest). The full suite takes
@@ -3469,11 +3472,36 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
 - Mounts: `C:\Users\sleep\ninashare` (READ ONLY - receive-only Syncthing,
   never write), `C:\Users\sleep\Astrophotography` (staging + pipeline.log
   readable/writable directly; file deletion needs the permission grant).
-- The sandbox/cloud CANNOT reach Tailscale. The ONLY path to the dashboard/API
-  is the Claude-in-Chrome extension, which IS Jeremy's home desktop's Chrome
-  (browser "pc windows at home") - the machine that has Tailscale. Always drive
-  the dashboard through Claude-in-Chrome (navigate + javascript_tool fetch);
-  never expect the sandbox to reach `<scope-tailnet-ip>`.
+- SCOPE API FROM THE DESKTOP (PS-315, 2026-12-20): Claude Code on the home
+  desktop is ON the tailnet and reaches the scope's API directly (PS_SCOPE_URL
+  answered /api/health in 0.4 s, PS_DEPLOY_URL in 0.2 s). Use the
+  `photonscript scope` CLI, not Chrome and not the scope Claude session, for
+  anything the API serves:
+    * `photonscript scope status` - version, uptime, armer state, and whether
+      the scope runs behind origin/main (an undeployed merge)
+    * `photonscript scope config get KEY... | --grep RX` - LIVE settings.
+      Quote a setting only after reading it here, never from memory or from
+      another session's message
+    * `photonscript scope config set KEY=VALUE --yes` - the Settings save
+      (prints old -> new; writes nothing without --yes)
+    * `photonscript scope logs -n 200 --grep cooler` - the service log
+    * `photonscript scope report|email-status|probe [--date D]`
+    * `photonscript scope get /api/<path> [-q k=v]` - any read
+    * `photonscript scope post /api/<path> --data JSON --yes` - any write
+      (arm, update, cleanup, ...). No route allowlist (Jeremy, 2026-12-20:
+      "there's no limit on administrative tasks"); --yes keeps each write
+      deliberate. Claude still asks Jeremy before a write that deletes, sends
+      email or arms
+    * `photonscript scope run -- <command>` - the remote CLI (same as
+      `photonscript remote`)
+  It tries PS_REMOTE_CLI_URL, PS_SCOPE_URL, then PS_DEPLOY_URL from .env, and
+  sends PS_ADMIN_TOKEN (else PS_REMOTE_CLI_TOKEN) only in the
+  X-PhotonScript-Token header. Exit 2 = unreachable or refused, 1 = an HTTP
+  error. From Git Bash, a `/api/...` argument is rewritten to a Windows path;
+  the client strips that back to `/api/...`.
+  The cowork / cloud sandbox still cannot reach Tailscale; there, the only
+  path is Claude-in-Chrome on the home desktop (navigate + javascript_tool
+  fetch).
 - DASHBOARD URL (2026-09-26, final): `https://<scope-host>.<tailnet>.ts.net/`
   via `tailscale serve --bg http://127.0.0.1:8100` (set as `<scope-host>\sleep`).
   The in-app uvicorn TLS listener (:8443, `provision-tls.ps1`) was REMOVED: the
@@ -3535,8 +3563,10 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   `Start-ScheduledTask PhotonScript`. Paths are `C:\astro`, NOT the desktop's
   `C:\dev`. Details: docs/MAINTENANCE.md "Running the service".
 - Scheduled tasks: `photonscript-morning-debrief` (daily 8:04 AM), `PhotonScript` (scope PC, at startup).
-- Scope-PC commands from the desktop: `photonscript remote -- <command>`
-  (allowlisted reports and local data maintenance only; section 4, Remote CLI).
+- Scope-PC commands from the desktop: `photonscript remote -- <command>` or
+  `photonscript scope run -- <command>` (allowlisted reports and local data
+  maintenance; section 4, Remote CLI). API reads and writes:
+  `photonscript scope ...` (above).
 - Constraints: no GitHub pushes, no credentials, no AstroBin scraping for
   data tables, no writes into ninashare, scope deploys refused mid-night.
 
@@ -4103,7 +4133,7 @@ was weather-limited: attribute low/zero lights to weather, do NOT invent a
 hardware/AF failure. Only escalate to a rig problem when the roof was genuinely
 open for a meaningful stretch but few/no good lights resulted.
 
-### Triage endpoints (reach via Claude-in-Chrome, not the sandbox)
+### Triage endpoints (from the desktop: `photonscript scope get <path>`; from a sandbox: Claude-in-Chrome)
 - `/api/runs` -> newest night (dates are LOCAL evening date). `/api/runs/DATE`
   -> score, funnel (dark/light/accepted hrs), per target+filter table, HFR.
 - `/api/safety/night?date=DATE` (PS-1, also the runs page "Safety monitor"

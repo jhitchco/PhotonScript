@@ -61,6 +61,7 @@ Usage:
     photonscript monitor [--url http://host:8100] [--grep cooler] [--level warning]
     photonscript remote [--url U] [--no-wait] [--confirm-write] -- <command> [flags]  # remote CLI
     photonscript tilde-rescue [--source DIR] [--csv FILE] [--json] [--apply]  # PS-237 plan
+    photonscript scope status|config get|config set|logs|report|get|post|run  # PS-315, desktop -> scope API
 """
 
 from __future__ import annotations
@@ -6263,6 +6264,7 @@ def ledger_import_cmd(
     say(f"posted to {base}: v{r.get('version')} {r.get('detail', '')}")
 
 
+
 if __name__ == "__main__":
     app()
 
@@ -6306,3 +6308,10 @@ def tpoint_import_merge(
     text, n = ti.merge_files([str(f) for f in files])
     out.write_text(text, encoding="utf-8", newline="")
     console.print(f"merged {len(files)} file(s), {n} sample(s) -> {out}", markup=False)
+
+
+# PS-315: `photonscript scope ...`, the desktop's admin CLI for the scope PC
+# (photonscript/scope_cli.py).
+from photonscript.scope_cli import scope_app as _scope_app  # noqa: E402
+
+app.add_typer(_scope_app, name="scope")
