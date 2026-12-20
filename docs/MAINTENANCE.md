@@ -111,6 +111,42 @@ not 0, TheSky with the mount connected, NINA #1 on :1888 (RC16), NINA #2 on
 autostart-check`: all PASS, including `autologon`, `recovery.task` and
 `recovery.lock`. Read `reboot-recovery.log` and `observatory-apps.log`.
 
+### Scope Claude session keepalive (PS-318, 2026-12-20)
+
+reboot-recovery.ps1 starts the scope Claude session ("scope pc - image the
+sky") only within 30 min of a boot. After that, a closed window or a crashed
+claude left it down until someone noticed. The "PhotonScript Claude
+Keepalive" task runs `deploy\claude-session-keepalive.ps1` at jeremy's logon
+(+2 min) and every 5 min, in his interactive session:
+
+- up = a `claude.exe` whose command line has `--remote-control` and the
+  session name; anything else counts as down (a plain `claude` window does
+  not reach the desktop, so the keepalive opens a Remote Control one)
+- down: opens the same window reboot-recovery opens (`claude --continue
+  --remote-control "scope pc - image the sky"`, no `--continue` when the
+  folder has no conversation), at most 3 launches an hour
+- down 15 min: one Pushover through `photonscript notify`, then none until
+  it has been up again
+- writes `<data_dir>\claude_session\status.json`, served read only by
+  `GET /api/claude-session` (`installed`, `up`, `stale` = no check for 15
+  min, `down_min`, `action`: none / launched / throttled / hold / error);
+  desktop: `photonscript scope get /api/claude-session`
+- pause it: create `<data_dir>\claude_session\HOLD` (status is still
+  written; delete the file to resume)
+- log: `<data_dir>\logs\claude-session.log` (also `GET
+  /api/admin/logs?source=claude-session`, PS-317)
+
+Install (a task for your own account needs no elevation):
+`powershell -ExecutionPolicy Bypass -File C:\astro\PhotonScript\deploy\install-claude-keepalive.ps1 -DryRun`,
+then without `-DryRun`; `-Uninstall` removes it. From the desktop, once the
+admin API is deployed (PS-316/317): `photonscript scope post
+/api/admin/tasks/install --data '{"script": "install-claude-keepalive.ps1"}' --yes`.
+
+Messages to the scope session (ACK convention): start each message with
+`[msg YYYY-MM-DD-n]` and ask for a reply that starts `ACK <id>`. No ACK in
+10 min = treat it as not delivered: check `GET /api/claude-session`, and do
+what the API can do through `photonscript scope` instead.
+
 ### Deploying while paused (-AllowPaused, 2026-10-14)
 
 For new code while the night is PAUSED_OPERATOR (Pause on the dashboard:
