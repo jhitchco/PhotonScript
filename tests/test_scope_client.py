@@ -265,3 +265,63 @@ def test_unreachable_exits_2(monkeypatch):
     from photonscript.cli import app
     r = CliRunner().invoke(app, ["scope", "get", "/api/arm"])
     assert r.exit_code == 2
+
+
+# ---------------------------------------------------------------- admin shortcuts
+def test_restart_needs_yes_then_posts_force(cli):
+    invoke, fake = cli
+    assert invoke("restart").exit_code == 2 and fake.posted == {}
+    r = invoke("restart", "--force", "--yes")
+    assert r.exit_code == 0, r.output
+    assert fake.posted["/api/admin/service/restart"] == {"force": True}
+
+
+def test_restart_refused_is_exit_1(monkeypatch):
+    fake = Fake(status={"/api/admin/service/restart": 409})
+    monkeypatch.setattr(scope_cli, "_client", lambda url: _client(fake))
+    from photonscript.cli import app
+    r = CliRunner().invoke(app, ["scope", "restart", "--yes"])
+    assert r.exit_code == 1
+
+
+def test_task_action_and_install(cli):
+    invoke, fake = cli
+    assert invoke("task", "run", "PhotonScript").exit_code == 2
+    r = invoke("task", "run", "PhotonScript", "--yes")
+    assert r.exit_code == 0, r.output
+    assert fake.posted["/api/admin/tasks/action"] == {"name": "PhotonScript",
+                                                      "action": "run"}
+    r = invoke("task-install", "install-claude-keepalive.ps1", "--yes", "--", "-DryRun")
+    assert r.exit_code == 0, r.output
+    body = fake.posted["/api/admin/tasks/install"]
+    assert body["script"] == "install-claude-keepalive.ps1" and body["args"] == ["-DryRun"]
+
+
+def test_admin_logs_sends_the_source(cli):
+    invoke, fake = cli
+    r = invoke("admin-logs", "-s", "wrapper", "-n", "5")
+    assert r.exit_code == 0, r.output
+    req = fake.calls[-1]
+    assert req.url.path == "/api/admin/logs"
+    assert dict(req.url.params) == {"source": "wrapper", "lines": "5"}
+
+
+@pytest.mark.parametrize("st,code,word", [
+    ({"installed": True, "up": True, "stale": False, "age_s": 120}, 0, "UP"),
+    ({"installed": True, "up": False, "stale": False, "age_s": 60, "down_min": 22.0,
+      "action": "throttled", "note": "3 launches"}, 1, "DOWN 22.0"),
+    ({"installed": True, "up": True, "stale": True, "age_s": 3600}, 1, "STALE"),
+    ({"installed": False, "up": None, "stale": True}, 1, "not installed"),
+])
+def test_claude_status(monkeypatch, st, code, word):
+    class F(Fake):
+        def __call__(self, req):
+            if req.url.path == "/api/claude-session":
+                self.calls.append(req)
+                return httpx.Response(200, json=st)
+            return super().__call__(req)
+    fake = F()
+    monkeypatch.setattr(scope_cli, "_client", lambda url: _client(fake))
+    from photonscript.cli import app
+    r = CliRunner().invoke(app, ["scope", "claude-status"])
+    assert r.exit_code == code and word in r.output

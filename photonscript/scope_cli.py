@@ -15,6 +15,9 @@ deliberate act; there is no allowlist of which routes may be written
     photonscript scope get /api/nightplan
     photonscript scope post /api/arm --data '{"armed": false}' --yes
     photonscript scope run -- frame-check --last 3
+    photonscript scope restart --yes             # no code pull (PS-317)
+    photonscript scope tasks | task run NAME --yes | task-install X.ps1 --yes
+    photonscript scope admin-logs -s supervisor | audit | claude-status
 
 Quote a live setting only after reading it here (`scope config get`),
 never from memory or from another session's message.
@@ -373,3 +376,148 @@ def run_cmd(
         raise typer.Exit(2)
     raise typer.Exit(remote_run(base, token, list(args), confirm_write=confirm_write,
                                 timeout_s=timeout_s, wait=wait))
+
+
+# ---------------------------------------------------------------- admin API (PS-316 / 317 / 318)
+def _print_lines(lines, grep: str = "") -> None:
+    rx = re.compile(grep, re.I) if grep else None
+    for ln in lines:
+        if rx is None or rx.search(ln):
+            _out(str(ln).rstrip("\r\n"))
+
+
+@scope_app.command("restart")
+def restart_cmd(
+    force: bool = typer.Option(False, "--force", help="Also while a sequence runs "
+                               "(RUNNING / WATCHING) or a grading job writes"),
+    yes: bool = typer.Option(False, "--yes", help="Really restart"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+):
+    """Restart PhotonScript on the scope WITHOUT pulling code (POST
+    /api/admin/service/restart). Goes ahead while ARMED or PAUSED (the night
+    is reattached). Code updates stay deploy.ps1's."""
+    _require_yes(yes, "restart")
+    res = _run(lambda: _with(url, lambda c: c.post_json(
+        "/api/admin/service/restart", {"force": force})))
+    _out(f"{res.get('detail', res)} (armer was {res.get('state')})")
+
+
+@scope_app.command("tasks")
+def tasks_cmd(
+    grep: str = typer.Option("", "--grep", help="Only tasks whose name matches"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON"),
+):
+    """The scope PC's scheduled tasks (not Windows' own), GET /api/admin/tasks."""
+    res = _run(lambda: _with(url, lambda c: c.get_json("/api/admin/tasks", timeout=90)))
+    rows = res.get("tasks", [])
+    if grep:
+        rx = re.compile(grep, re.I)
+        rows = [t for t in rows if rx.search(t.get("name", ""))]
+    if as_json:
+        _dump(rows)
+        return
+    w = max([len(t.get("name", "")) for t in rows] + [10])
+    for t in rows:
+        _out(f"{t.get('name', ''):<{w}}  {t.get('status', ''):<8}  {t.get('enabled', ''):<8}  "
+             f"last {t.get('last_run', '')} ({t.get('last_result', '')})  "
+             f"next {t.get('next_run', '')}")
+
+
+@scope_app.command("task")
+def task_cmd(
+    action: str = typer.Argument(..., help="run | end | enable | disable"),
+    name: str = typer.Argument(..., help="Task name, e.g. PhotonScript"),
+    yes: bool = typer.Option(False, "--yes", help="Really do it"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+):
+    """Run, end, enable or disable one scheduled task on the scope PC."""
+    _require_yes(yes, f"task {action}")
+    res = _run(lambda: _with(url, lambda c: c.post_json(
+        "/api/admin/tasks/action", {"name": name, "action": action}, timeout=90)))
+    _out((res.get("stdout") or "").strip() or json.dumps(res))
+
+
+@scope_app.command("task-install", context_settings={"allow_extra_args": True,
+                                                     "ignore_unknown_options": True})
+def task_install_cmd(
+    script: str = typer.Argument(..., help="deploy\\install-<x>.ps1 on the scope"),
+    args: Optional[List[str]] = typer.Argument(None, help="Script arguments "
+                                               "(after --), e.g. -- -DryRun"),
+    yes: bool = typer.Option(False, "--yes", help="Really run it"),
+    timeout_s: float = typer.Option(180, "--timeout", help="Seconds (max 900)"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+):
+    """Run one of the scope checkout's deploy\\install-*.ps1 scripts (how
+    scheduled tasks are added), e.g.:
+
+    photonscript scope task-install install-claude-keepalive.ps1 --yes -- -DryRun
+    """
+    _require_yes(yes, f"task-install {script}")
+    res = _run(lambda: _with(url, lambda c: c.post_json(
+        "/api/admin/tasks/install", {"script": script, "args": list(args or []),
+                                     "timeout_s": timeout_s}, timeout=timeout_s + 30)))
+    if res.get("stdout"):
+        _out(res["stdout"].rstrip())
+    if res.get("stderr"):
+        _err(res["stderr"].rstrip())
+
+
+@scope_app.command("admin-logs")
+def admin_logs_cmd(
+    source: str = typer.Option("supervisor", "--source", "-s", help="service | "
+                               "supervisor | wrapper | reboot-recovery | "
+                               "observatory-apps | claude-session"),
+    lines: int = typer.Option(200, "--lines", "-n", help="Last N lines (max 5000)"),
+    grep: str = typer.Option("", "--grep", help="Only lines matching this regex"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+):
+    """A scope log the service log tail does not cover (GET /api/admin/logs)."""
+    res = _run(lambda: _with(url, lambda c: c.get_json(
+        "/api/admin/logs", {"source": source, "lines": lines})))
+    if res.get("missing"):
+        _err(f"scope: {res.get('path')} does not exist yet")
+        raise typer.Exit(1)
+    _print_lines(res.get("lines", []), grep)
+
+
+@scope_app.command("audit")
+def audit_cmd(
+    limit: int = typer.Option(50, "--limit", "-n"),
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+):
+    """The admin API's audit log, newest first (GET /api/admin/audit)."""
+    _dump(_run(lambda: _with(url, lambda c: c.get_json(
+        "/api/admin/audit", {"limit": limit}))).get("entries", []))
+
+
+def claude_status_line(st: dict) -> str:
+    """One line for GET /api/claude-session."""
+    if not st.get("installed"):
+        return "claude session: keepalive not installed (no status yet)"
+    if st.get("up") is None:
+        return f"claude session: unknown ({st.get('note') or 'unreadable'})"
+    age = st.get("age_s")
+    age_s = f"{int(age // 60)} min ago" if isinstance(age, (int, float)) else "?"
+    stale = " STALE (keepalive not running)" if st.get("stale") else ""
+    if st.get("up"):
+        return f"claude session: UP (checked {age_s}){stale}"
+    return (f"claude session: DOWN {st.get('down_min')} min, last action "
+            f"{st.get('action')}{(': ' + st['note']) if st.get('note') else ''} "
+            f"(checked {age_s}){stale}")
+
+
+@scope_app.command("claude-status")
+def claude_status_cmd(
+    url: str = typer.Option("", "--url", help=_URL_HELP),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON"),
+):
+    """Is the scope Claude session up? (GET /api/claude-session, PS-318).
+    Exit 0 up, 1 down / unknown / stale."""
+    st = _run(lambda: _with(url, lambda c: c.get_json("/api/claude-session")))
+    if as_json:
+        _dump(st)
+    else:
+        _out(claude_status_line(st))
+    if not (st.get("up") and not st.get("stale")):
+        raise typer.Exit(1)
