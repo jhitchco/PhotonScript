@@ -29,14 +29,24 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
   Library, OneDrive), so deleting capture folders frees nothing. Free space
   with the Disk tab's Cleanup rules (PS-308, rejected subs only, Preview
   then Delete) and never by deleting from the Library (syncs to the desktop)
-- Anything that must happen on the scope PC itself goes through the remote
-  Claude session "scope pc - image the sky", not guesses from the desktop
+- Read and admin the scope from the desktop with `photonscript scope`
+  (PS-315): status, `config get` (quote a live setting only after reading it
+  there), logs, report, `get /api/...`, `post /api/... --yes`, `run --`. It
+  calls the dashboard API directly over Tailscale (PS_SCOPE_URL, then
+  PS_DEPLOY_URL from the desktop .env; token PS_ADMIN_TOKEN or
+  PS_REMOTE_CLI_TOKEN). Still ask Jeremy before a write that deletes, sends
+  email or arms
+- What the API cannot do on the scope PC itself (TheSky dialogs, Windows
+  UI) goes through the remote Claude session "scope pc - image the sky",
+  not guesses from the desktop; start messages with `[msg <date>-<n>]` and
+  expect `ACK <id>` back (no ACK in 10 min = not delivered, PS-318)
 - Never write into the ninashare mount (receive-only Syncthing)
-- The dashboard (https://<scope-host>.<tailnet>.ts.net/ via tailscale serve
+- The dashboard is https://<scope-host>.<tailnet>.ts.net/ (tailscale serve
   -> :8100; direct http://<scope-host>.<tailnet>.ts.net:8100/ or raw
-  http://<scope-tailnet-ip>:8100 on-tailnet) is reachable ONLY via the
-  Claude-in-Chrome extension, not from the sandbox. The real address is
-  PS_SCOPE_URL in the desktop .env (PS_DEPLOY_URL for :8100)
+  http://<scope-tailnet-ip>:8100 on-tailnet). Desktop Claude Code reaches
+  it directly; only a cowork / cloud sandbox (no Tailscale) needs the
+  Claude-in-Chrome extension. The real address is PS_SCOPE_URL in the
+  desktop .env (PS_DEPLOY_URL for :8100)
 - The repo is public: never commit the scope's tailnet name or IP (a test
   fails if one appears); use the placeholders above
 - No credentials handling; no AstroBin scraping for data tables
