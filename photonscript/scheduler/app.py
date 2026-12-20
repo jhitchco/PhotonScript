@@ -3876,6 +3876,8 @@ from photonscript.scheduler.routers import triage as _triage_router  # noqa: E40
 app.include_router(_triage_router.router)
 from photonscript.scheduler.routers import health as _health_router  # noqa: E402
 app.include_router(_health_router.router)
+from photonscript.scheduler.routers import claude_session as _claude_session_router  # noqa: E402
+app.include_router(_claude_session_router.router)   # PS-318
 from photonscript.scheduler.routers import review as _review_router  # noqa: E402
 app.include_router(_review_router.router)
 from photonscript.scheduler.routers import phd2 as _phd2_router  # noqa: E402
