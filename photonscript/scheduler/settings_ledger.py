@@ -1029,6 +1029,15 @@ COMPUTED = {
 }
 
 
+def guider_app(config) -> str:
+    return str(getattr(config, "guider_app", "phd2") or "phd2").strip().lower()
+
+
+def phd2_guides(config) -> bool:
+    """PS-323: PHD2 is NINA #1's guide program (guider_app phd2, the default)."""
+    return guider_app(config) == "phd2"
+
+
 def evaluate_rule(r: dict, snap: dict, config, ctx: dict | None = None) -> dict:
     ctx = ctx or {}
     app = r.get("app")
@@ -1053,6 +1062,13 @@ def evaluate_rule(r: dict, snap: dict, config, ctx: dict | None = None) -> dict:
         return out
     if r.get("rig") == "piggyback" and not getattr(config, "piggyback_enabled", False):
         return done(NA, note="piggyback off")
+    # PS-323 (2026-12-20): PHD2's settings, and rules read in PHD2's pixel
+    # scale (phd2_scale = true), say nothing while another program guides
+    # (guider_app metaguide): the tonight push paged a FAIL on PHD2's guide
+    # scale on an unguided MetaGuide night.
+    if (app == "phd2" or r.get("phd2_scale")) and not phd2_guides(config):
+        return done(NA, note="PHD2 is not the guide program (guider_app "
+                             f"{guider_app(config)})")
     if not settings:
         return done(UNKNOWN, note=f"{APP_LABELS.get(app, app)} never read")
     for w in r.get("when") or []:

@@ -330,6 +330,7 @@ app = "nina1"
 rig = "rc16"
 label = "NINA settle threshold (arcsec)"
 computed = "settle_arcsec"
+phd2_scale = true
 min_arcsec = 0.5
 max_arcsec = 1.0
 severity = "warn"

@@ -401,6 +401,20 @@ def test_phd2_rules(tmp_path, pushes):
     assert row["status"] == "fail" and "x PhotonScript" in row["note"]
 
 
+def test_phd2_rules_na_when_another_program_guides(tmp_path, pushes):
+    """PS-323: with MetaGuide guiding (guider_app metaguide) PHD2's rules and
+    the NINA settle rule read in PHD2's scale page nothing (2026-12-20: a
+    FAIL on PHD2's guide scale on an unguided MetaGuide night)."""
+    cfg = _cfg(tmp_path, guider_app="metaguide")
+    r = _take(cfg, phd2=_phd2(scale=0.744, min_snr=50))
+    for rid in ("phd2_guide_scale", "phd2_min_snr", "nina1_settle_arcsec"):
+        row = _row(r, rid)
+        assert row["status"] == "na", (rid, row)
+        assert "PHD2 is not the guide program" in row["note"]
+    assert sl.phd2_guides(_cfg(tmp_path)) is True
+    assert sl.phd2_guides(cfg) is False
+
+
 def test_thesky_rules(tmp_path, pushes):
     cfg = _cfg(tmp_path)
     r = _take(cfg, thesky=_thesky(tz=0.0, dst=0, protrack=False))
