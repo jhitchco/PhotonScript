@@ -25,6 +25,11 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
   /api/report/<date>/email-bundle ("sent" says whether the after-action email
   went out), /api/night/probe (RC16 elongation probes: focus, tracking or
   not tracking, tallied across nights, PS-311)
+- "The mount cannot slew" (TheSky LastSlewError 24002, PS-324): TheSky and
+  NINA still read connected and tracking, but every slew and park fails.
+  mount_fault_mode=stop pauses both rigs and pages. The fix is by hand:
+  Bisque TCS > Utilities > Reboot Normally, reconnect, check, then Resume.
+  See it in /api/mount/ledger (thesky.last_slew_error)
 - Scope C: space: every image there is ONE hardlinked copy (captures,
   Library, OneDrive), so deleting capture folders frees nothing. Free space
   with the Disk tab's Cleanup rules (PS-308, rejected subs only, Preview

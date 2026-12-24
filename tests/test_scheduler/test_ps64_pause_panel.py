@@ -276,6 +276,18 @@ async def test_pause_waits_for_the_sub_then_stops_nina1_only(env):
     assert st["state"] == PAUSE_STATE and st["pause"]["phase"] == "paused"
 
 
+async def test_pause_names_who_paused(env):
+    """PS-324: the mount fault stop is not "the operator"."""
+    a = _armer(env)
+    res = await a.pause(when="now", by="the mount fault stop (TheSky 24002)")
+    assert res["ok"] and "mount fault stop" in res["detail"]
+    await a._pause_task
+    assert a.state == PAUSE_STATE and a.pause_info["phase"] == "paused"
+    assert "Paused by the mount fault stop" in a.detail
+    assert "PAUSED by the mount fault stop" in env.notes[0][0]
+    assert not set(a.calls) & NEVER_ON_PAUSE
+
+
 @pytest.mark.parametrize("state", ["DISARMED", "ARMED", "PAUSED_UNSAFE", "COMPLETE",
                                    "ERROR", PAUSE_STATE])
 async def test_pause_refused_unless_running(env, state):

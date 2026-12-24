@@ -4094,12 +4094,13 @@ class Armer:
         self._guiding_recovered = self._guiding_escalated = False
 
     async def pause(self, piggy: str = "keep", when: str = "after_exposure",
-                    now: datetime | None = None) -> dict:
+                    now: datetime | None = None, by: str = "the operator") -> dict:
         """Operator pause. RUNNING: PAUSED_OPERATOR now, NINA #1's sequence
         is stopped in the background after its current sub (when="now":
         at once); piggy="pause" stops the Piggy-600 the same way (default
         "keep": it keeps imaging). WATCHING: alert-only, the guiding
-        watchdog is muted and nothing is sent to NINA. Returns {"ok",
+        watchdog is muted and nothing is sent to NINA. by: who paused, for
+        the texts (PS-324: the mount fault stop). Returns {"ok",
         "detail", **status}."""
         now = now or datetime.utcnow()
         piggy = "pause" if str(piggy or "").strip().lower() == "pause" else "keep"
@@ -4129,14 +4130,15 @@ class Armer:
             piggy = "keep"
         self.pause_info = {"since": now.replace(microsecond=0).isoformat() + "Z",
                       "phase": "stopping", "when": when, "piggy": piggy,
-                      "rigs": {}, "parked": False}
+                      "rigs": {}, "parked": False, "by": by}
         what = ("now" if when == "now" else "after the current sub")
-        msg = (f"Pausing: NINA #1 stops {what}"
+        msg = ((f"Pausing (by {by})" if by != "the operator" else "Pausing")
+               + f": NINA #1 stops {what}"
                + ("; Piggy-600 too" if piggy == "pause" else
                   "; Piggy-600 keeps imaging")
                + ". Cooler, tracking and guiding stay on.")
         self._set_state(PAUSE_STATE, msg)
-        self._pause_event("request", msg, now, when=when, piggy=piggy)
+        self._pause_event("request", msg, now, when=when, piggy=piggy, by=by)
         self._pause_task = asyncio.create_task(self._finish_pause())
         return {**self.status(), "ok": True, "detail": msg}
 
@@ -4202,14 +4204,15 @@ class Armer:
         pb = rigs.get("piggyback")
         pb_txt = ("Piggy-600 keeps imaging" if pb is None
                   else "Piggy-600 " + np_.describe(pb))
-        msg = (f"Paused by the operator: RC16 {np_.describe(rc)}; {pb_txt}. "
+        by = p.get("by") or "the operator"
+        msg = (f"Paused by {by}: RC16 {np_.describe(rc)}; {pb_txt}. "
                "Cooler, tracking and guiding kept; Resume re-dispatches the "
                "remainder.")
         self.pause_info = p
         self._set_state(PAUSE_STATE, msg)
         self._pause_event("stopped", msg, now, rigs=rigs)
         left = (self._dawn() - now).total_seconds() / 3600
-        await notify(self.config, f"PAUSED by the operator: RC16 "
+        await notify(self.config, f"PAUSED by {by}: RC16 "
                      f"{np_.describe(rc)}; {pb_txt}. Cooler, tracking and PHD2 "
                      f"stay on, nothing parked. {max(0.0, left):.1f} h of dark "
                      "left; Resume on the dashboard re-dispatches the remainder.",

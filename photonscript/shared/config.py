@@ -368,6 +368,8 @@ class PhotonScriptConfig(BaseSettings):
     mount_ledger_poll_s: float = 15.0
     mount_ledger_slew_poll_s: float = 3.0
     mount_ledger_alert_arcmin: float = 5.0
+    # PS-324: TheSky "The mount cannot slew" (24002) while a night runs
+    mount_fault_mode: str = "stop"  # stop (pause both rigs + page) | alert | off
     meridian_guard_min: int = 20  # don't open the run on a target crossing the
     # meridian within this many minutes of dark-start (avoids an immediate flip
     # + recenter failure); it's reordered to image after the meridian instead
