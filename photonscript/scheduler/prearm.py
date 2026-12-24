@@ -234,6 +234,13 @@ def mount_rows(m: dict | None, der: dict | None, idle: bool = False) -> list[dic
                             "UnparkOnConnect unparks it when NINA connects). TheSky: "
                             "Telescope > Tracking off, or park it; the arm unparks at dusk")
                        if loose else None))
+    from photonscript.scheduler import mount_fault as mf
+    code = mf.fault_code(m)
+    if conn and code is not None:               # PS-324
+        out.append(row("Mount", "Mount can slew", "fail",
+                       current=f"TheSky error {code}: the mount cannot slew", want="no fault",
+                       fix=f"{mf.FIX}. {mf.CAUSES}. If you already rebooted it, the code may "
+                           "stay until the next good slew"))
     for key, lim, label in (("clock_skew_s", 2.0, "TheSky clock vs PC (s)"),
                             ("lst_skew_s", 5.0, "TheSky LST vs computed (s)")):
         v = (der or {}).get(key)

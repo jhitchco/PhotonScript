@@ -3396,6 +3396,19 @@ Details: OSC_INTEGRATION.md "Fast scratch disk".
   "cannot slew", restart the Bisque control software) and a `dawn_mount`
   event (the latch across restarts). `dawn_mount_check_mode` alert
   (default) | off; it never parks.
+- 2026-12-22 and 12-23 (0 of 202 subs, PS-324): the 19:13:28 slew to
+  Bubble failed with TheSky LastSlewError 24002 ("The mount cannot slew":
+  a motor's position error over its limit). TheSky and NINA still read
+  connected and tracking; every later slew and the dawn park failed. The
+  ledger pushed the bare code at normal priority, nothing stopped, and the
+  second night was silent because the code had not changed. Now
+  scheduler/mount_fault.py (fed by the mount ledger's TheSky reads) pauses
+  both rigs and sends one priority 1 page with the fix, on the code
+  appearing or on a new NINA SlewToCoordinates error while an old code is
+  still there. An old code alone never stops a night. Pre-arm shows
+  "Mount can slew" FAIL. Fix by hand: Bisque TCS > Utilities > Reboot
+  Normally, reconnect, check Show Status, then Resume. `mount_fault_mode`
+  stop (default) | alert | off; it never moves the mount.
 - 2026-10-07 (false "park FAILED", PS-159): the 13:07Z dawn shutdown
   reported "guider stop FAILED ... park FAILED" because NINA #1's own End
   area had already parked (mount parked since the 09:24Z unsafe) and run

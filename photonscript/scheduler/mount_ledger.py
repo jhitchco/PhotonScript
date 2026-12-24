@@ -43,6 +43,10 @@ parks and NINA lines inside the window.
 
 mount_ledger_mode: alert (default) | observe (ledger only) | off.
 Reads only: PhotonScript never syncs, parks, slews or changes a setting here.
+
+PS-324: each read also goes to mount_fault.check(), which pauses a running
+night and pages when TheSky says the mount cannot slew (error 24002). That
+page replaces this module's slew_error push for those codes.
 """
 from __future__ import annotations
 
@@ -543,6 +547,7 @@ async def tick(cfg, armer_state: str = "", now: datetime | None = None,
     """One ledger step. read(cfg) -> parse_truth dict or None,
     nina_scan(cfg, night, since_local) -> (centers, nina, newest) and notify
     are injectable for tests. Returns {"state", "events", "centers", ...}."""
+    from photonscript.scheduler import mount_fault as mf
     now = now or datetime.utcnow()
     st = state if state is not None else _STATE
     md = mode(cfg)
@@ -629,6 +634,9 @@ async def tick(cfg, armer_state: str = "", now: datetime | None = None,
         p = incident(cfg, night, kind, now, det)
         if md != "alert":
             continue
+        if (kind == "slew_error" and det.get("code") in mf.FAULT_CODES
+                and mf.mode(cfg) != "off"):
+            continue        # PS-324: mount_fault pages it, with the fix
         key = (night, kind, now.strftime("%Y%m%d%H"))
         if key in st.setdefault("alerted", set()):
             continue
@@ -656,7 +664,8 @@ async def tick(cfg, armer_state: str = "", now: datetime | None = None,
     return {"state": "ok", "night": night, "events": [e["what"] for e in events],
             "centers": len(centers), "nina": len(nina),
             "incidents": [k for k, _ in incidents], "sent": sent,
-            "slewing": bool(cur and cur.get("slew_complete") is False)}
+            "slewing": bool(cur and cur.get("slew_complete") is False),
+            "thesky": cur, "event_rows": events, "nina_rows": nina}
 
 
 def next_sleep(cfg, res: dict) -> float:
@@ -667,11 +676,15 @@ def next_sleep(cfg, res: dict) -> float:
 
 async def run_mount_ledger(get_config, get_armer) -> None:
     """Background loop (app startup). Never raises, never moves the mount."""
+    from photonscript.scheduler import mount_fault as mf
     while True:
         cfg = get_config()
         res: dict = {}
         try:
-            res = await tick(cfg, str(getattr(get_armer(), "state", "") or ""))
+            armer = get_armer()
+            res = await tick(cfg, str(getattr(armer, "state", "") or ""))
+            if res.get("state") == "ok":
+                await mf.check(cfg, armer, res)     # PS-324
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
