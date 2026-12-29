@@ -913,6 +913,33 @@ Where it shows:
   marks a region "[TPoint empty]" (no sample in any overlapping cell) or
   "[TPoint partial]" (the meridian band straddles both sides).
 
+### Shared focuser check: both NINAs on one focuser (PS-326)
+
+2026-12-28: ZWO's ASCOM driver ("ZWO Focuser (1)" / "(2)") picks its
+focuser by USB order, whatever name its setup shows. After the mount power
+cycles NINA #2's "(1)" was the RC16's focuser: the Piggy-600 autofocus moved
+it from 5048 to about 11000 and ruined two 240 s Ha subs, with preflight at
+14 of 14. Tell-tale: `/equipment/focuser/info` on :1888 and :1889 gave the
+same position and temperature.
+
+`scheduler/focuser_shared.py` compares the two readings in preflight
+("Separate focusers"), at arm (after the connects), before every NINA #1
+dispatch and before the Piggy-600 companion. Shared = the same unit name in
+both ("EAF(MainRC16)", ZWO's native driver), or the exact same position (not
+0) on two reads in a row with temperatures within 2 C. Separate unit names
+or positions = pass. Not connected, moving, or both at 0 = "not checked":
+preflight warns, nothing is blocked.
+
+`focuser_shared_check` = block (default) | warn | off. Block: preflight
+fails, a priority-1 page at arm names the fix, and every dispatch refuses to
+load either NINA ("Focuser check blocked the night", the usual "Dispatch
+FAILED" page), since nothing shows which NINA is on the wrong one. Fix:
+Equipment > Focuser in each NINA, pick the unit by name (NINA #1
+`ZWOptical_EAF(MainRC16)_MainRC16`, NINA #2
+`ZWOptical_EAF(PigAstro)_PigAstro`), check the positions differ, arm again.
+Shown on the Arm card and as `focuser_shared` in `GET /api/arm`; run events
+kind `focuser_shared` when not separate.
+
 ### TPoint / ProTrack preflight at arm (2026-10-16)
 
 2026-10-16: a TheSky "Full" calibration run was started and cleared the
