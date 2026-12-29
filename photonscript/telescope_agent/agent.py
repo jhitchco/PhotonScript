@@ -848,6 +848,15 @@ class TelescopeAgent:
                 "than losing the night. Reconnect it in NINA and re-arm.",
                 severe=True)
 
+    async def _sequence_warming(self) -> str | None:
+        """PS-327: has this rig's NINA sequence reached its Warm Camera step?
+        Not asked while ARMED: before tonight's dispatch NINA can still hold
+        last night's finished sequence, and pre-cool must be watched."""
+        from photonscript.shared import cooler_recovery as cr
+        if self._armer_state() == "ARMED":
+            return None
+        return await cr.sequence_warming(self.config.nina_base_url)
+
     async def _cooling_watchdog(self, camera: dict):
         """Cooler-stall recovery (shared.cooler_recovery), one per rig.
 
@@ -871,7 +880,8 @@ class TelescopeAgent:
                 cool_minutes=float(getattr(self.config, "cool_ramp_minutes", 0.0)),
                 source="watchdog",
                 notify_fn=lambda *a, **k: notify(*a, **k),
-                sleep=lambda s: asyncio.sleep(s))
+                sleep=lambda s: asyncio.sleep(s),
+                warming_fn=self._sequence_warming)
             self._cool_watch = watch
         expected, _why = cr.cooling_expected(self.config)
         try:

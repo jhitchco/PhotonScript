@@ -1953,6 +1953,12 @@ class Armer:
                             title="PhotonScript cooler", priority=1, kind="act", safety=True)
                     continue
                 self._cooler_fight_alerted[rig] = False
+                # PS-327: NINA's own dawn warm-up starts a few minutes before
+                # the plan's dawn; cooling now would undo it.
+                if await self._sequence_warming(rc.nina_base_url):
+                    logger.info("cooler nanny: %s is warming on purpose (its "
+                                "sequence reached Warm Camera); left alone", rig)
+                    continue
                 # Re-assert the correct setpoint (idempotent; corrects a wrong one).
                 res = await nina_cool(rc.nina_base_url, setp, minutes=ramp)  # instant
                 if not (res or {}).get("ok", False):
@@ -2017,6 +2023,11 @@ class Armer:
                 except (TypeError, ValueError):
                     return None
         return None
+
+    async def _sequence_warming(self, base_url: str) -> str | None:
+        """PS-327: see shared.cooler_recovery.sequence_warming."""
+        from photonscript.shared.cooler_recovery import sequence_warming
+        return await sequence_warming(base_url)
 
     async def _mount_not_tracking(self) -> str | None:
         """PS-154: why guiding cannot start now ("parked" / "not tracking"),

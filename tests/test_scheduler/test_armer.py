@@ -236,6 +236,10 @@ def _patch_rigs(monkeypatch, info, cool_calls, setpoint=0.0, rigs=("rc16",),
         return seq_cool
     monkeypatch.setattr(armer_mod.Armer, "_running_cool_target", _no_seq_cool)
 
+    async def _not_warming(self, base):     # PS-327
+        return None
+    monkeypatch.setattr(armer_mod.Armer, "_sequence_warming", _not_warming)
+
 
 @pytest.mark.asyncio
 async def test_cooler_nanny_reasserts_setpoint_when_warm_but_no_alert(monkeypatch):

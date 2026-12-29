@@ -37,6 +37,13 @@ step is logged and written as a night event (src "cooler", kind
 "cooler_recovery"); each attempt ends in exactly one Pushover: recovered,
 still stalled, or the reconnect errored.
 
+PS-327: a camera that is getting warmer because NINA's own sequence reached
+its Warm Camera step is not a stall. NINA's dawn runs a few minutes before
+the plan's dawn_utc, so on 2026-12-29 (and 12-12, 12-17, 12-18, 12-21) the
+watchdog reconnected both cameras mid warm-up and cooled them back to 0 C.
+Before a reconnect the watch now asks warming_fn (sequence_warming below);
+unreadable = not warming, so a real stall is still recovered.
+
 Nothing here touches safety, park, roof or any other device.
 """
 
@@ -136,6 +143,55 @@ def cooling_expected(config, now_utc: datetime | None = None) -> tuple[bool, str
     if now >= dawn:
         return False, f"armer {st}, after dawn"
     return True, f"armer {st}, cold window"
+
+
+# ---------------------------------------------------------------- PS-327 warm-up
+
+def _camera_step(node: dict) -> str:
+    """"warm" / "cool" for a WarmCamera / CoolCamera instruction, else ""."""
+    typ = str(node.get("$type") or "")
+    name = "".join(str(node.get("Name") or "").lower().split())
+    if "WarmCamera" in typ or name == "warmcamera":
+        return "warm"
+    if "CoolCamera" in typ or name == "coolcamera":
+        return "cool"
+    return ""
+
+
+def warming_in(tree) -> str | None:
+    """The status of the sequence's Warm Camera when that is the last camera
+    temperature step it reached (RUNNING / FINISHED / FAILED), else None. A
+    step still CREATED or SKIPPED was not reached; a Cool Camera reached
+    after the warm-up means the camera should be cold again."""
+    if isinstance(tree, dict) and "Response" in tree:
+        tree = tree["Response"]
+    last: tuple[str, str] | None = None
+    stack = list(reversed(tree)) if isinstance(tree, list) else [tree]
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        kind = _camera_step(node)
+        status = str(node.get("Status") or "").upper()
+        if kind and status in ("RUNNING", "FINISHED", "FAILED"):
+            last = (kind, status)
+        items = node.get("Items")
+        if isinstance(items, dict):
+            items = items.get("$values")
+        if isinstance(items, list):
+            stack.extend(reversed(items))
+    return last[1] if last and last[0] == "warm" else None
+
+
+async def sequence_warming(base_url: str) -> str | None:
+    """warming_in() of what this NINA has loaded. None when it cannot be
+    read, so an unreadable NINA never hides a stall. Never raises."""
+    try:
+        from photonscript.scheduler.sideload import read_sequence_state
+        tree, _err = await asyncio.wait_for(read_sequence_state(base_url), 10)
+        return warming_in(tree) if tree is not None else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 # ---------------------------------------------------------------- detection
@@ -327,7 +383,8 @@ class CoolerStallWatch:
                  cool_minutes: float = 0.0, source: str = "watchdog",
                  clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
-                 notify_fn=None):
+                 notify_fn=None,
+                 warming_fn: Callable[[], Awaitable[str | None]] | None = None):
         self.config = config
         self.rig = rig
         self.port = port
@@ -337,6 +394,7 @@ class CoolerStallWatch:
         self.clock = clock
         self.sleep = sleep
         self.notify_fn = notify_fn
+        self.warming_fn = warming_fn    # PS-327
         self.s = settings(config)
         self.detector = StallDetector(self.s)
         self.pending: dict | None = None
@@ -383,6 +441,14 @@ class CoolerStallWatch:
         reason = self.detector.feed(cam, self.setpoint, now)
         if not reason:
             return None
+        warm = await self.warming_fn() if self.warming_fn else None
+        if warm:
+            # PS-327: warming on purpose. A fresh window, so the sequence is
+            # read once per window and not on every poll.
+            self._log_once(f"getting warmer ({reason}), but NINA's sequence "
+                           f"reached its Warm Camera step ({warm}): left alone")
+            self.detector.reset()
+            return {"action": "warming", "reason": reason}
         return await self.recover(reason, cam)
 
     async def recover(self, reason: str, cam: dict | None = None) -> dict:
