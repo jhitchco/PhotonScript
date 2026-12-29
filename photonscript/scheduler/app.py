@@ -777,6 +777,14 @@ async def _start_focus_ingest():
 
 
 @app.on_event("startup")
+async def _resume_mount_power():
+    """PS-325: PhotonScript stopped while a mount power cycle had the outlet
+    off: turn it back on. No-op otherwise."""
+    from photonscript.scheduler.mount_power import resume
+    _spawn(resume(get_config()))
+
+
+@app.on_event("startup")
 async def startup():
     setup_message_listeners()
     logger.info("PhotonScript Scheduler started on %s:%d", get_config().scheduler_host, get_config().scheduler_port)
@@ -3895,6 +3903,8 @@ from photonscript.scheduler.routers import prearm as _prearm_router  # noqa: E40
 app.include_router(_prearm_router.router)
 from photonscript.scheduler.routers import com_heal as _com_heal_router  # noqa: E402
 app.include_router(_com_heal_router.router)
+from photonscript.scheduler.routers import mount_power as _mount_power_router  # noqa: E402
+app.include_router(_mount_power_router.router)   # PS-325
 from photonscript.scheduler.routers import calibration as _calibration_router  # noqa: E402
 app.include_router(_calibration_router.router)
 from photonscript.scheduler.routers import rotation as _rotation_router  # noqa: E402

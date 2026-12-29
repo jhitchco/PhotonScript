@@ -202,6 +202,19 @@
         })();
         </script>
 
+        <section class="panel" id="mountPowerPanel">
+            <details class="fold" id="mpFold" data-fold="sys-mount-power"><summary><h2>Mount power (PS-325)</h2><span class="fold-dot"></span><span class="fold-sum">loading...</span></summary>
+            <div class="bd" id="mpBody" style="white-space:pre-wrap;">loading...</div>
+            <div style="display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.6rem;">
+                <button class="btn btn-primary" id="mpCycle" disabled>Power cycle the mount</button>
+                <button class="btn btn-secondary" id="mpOn" disabled>Turn it on</button>
+                <button class="btn btn-secondary" id="mpCheck" disabled>Test the login</button>
+            </div>
+            <div class="cfg-hint" style="margin-top:.4rem;">Cuts the mount's power for a minute (power switch outlet 1 only), then turns it back on. It doesn't connect, home or move the mount. Set the login with <code>photonscript power-login</code> on the scope PC.</div>
+            </details>
+        </section>
+        <script src="/static/js/mount_power_panel.js?v={{ version }}"></script>
+
         <section class="panel" id="rigsPanel">
             <details class="fold" id="rigsFold" data-fold="sys-rigs"><summary><h2>Rigs (multi-scope)</h2><span class="fold-dot"></span><span class="fold-sum">loading...</span></summary>
             <div class="bd" id="rigsBody">loading…</div>
