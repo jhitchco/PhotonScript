@@ -241,6 +241,9 @@ def goals_fingerprint() -> str | None:
 class Armer:
     def __init__(self, config):
         self.config = config
+        self._mount_link_mem: dict = {}      # PS-322: restart / page once a night
+        self._mount_hold_until = None        # PS-322: pre-config waits for the mount
+        self._mount_lost: dict = {}          # PS-322: the mount dropped mid-night
         self.state = "DISARMED"
         self.last_raw = None
         self.detail = ""
@@ -2827,6 +2830,25 @@ class Armer:
         except Exception as e:  # noqa: BLE001
             logger.warning("TPoint preflight push failed: %s", e)
 
+    async def _mount_link_held(self) -> bool:
+        """PS-322 (scheduler/mount_link.py): True when NINA #1 cannot connect
+        the mount, so nothing is loaded. ARMED stays ARMED and _tick tries
+        again; every other caller keeps its own failure handling."""
+        from photonscript.scheduler import mount_link as ml
+        night = (getattr(self, "plan", None) or {}).get("night_of")
+        rec = await ml.before_dispatch(self.config, self, self._mount_link_mem, night=night)
+        if rec["state"] != "held":
+            self._mount_hold_until = None
+            return False
+        now = datetime.utcnow()
+        self._mount_hold_until = now + timedelta(minutes=ml.RETRY_MIN)
+        if self.state == "ARMED":
+            self._set_state("ARMED", f"Waiting for the mount, next try "
+                                     f"{self._mount_hold_until:%H:%M}Z. {rec['detail']}")
+        else:
+            self.detail = rec["detail"]
+        return True
+
     async def _focuser_shared_check(self, phase: str) -> dict | None:
         """PS-326 (scheduler/focuser_shared.py): are NINA #1 and NINA #2 on
         the same focuser? Keeps the record for /api/arm and logs a run event
@@ -3481,6 +3503,8 @@ class Armer:
         if shared and shared["enforced"]:
             self.detail = (f"Focuser check blocked the night: {shared['line']}; "
                            f"NINA #1 not loaded. Fix: {shared['fix']}")
+        elif await self._mount_link_held():     # PS-322: no mount, no night
+            return False
         if (shared and shared["enforced"]) or not self._dispatch():
             await self._send_recipe_alert()   # PS-181
             if fail_state:
@@ -5216,6 +5240,13 @@ class Armer:
             if now < preconfig:
                 await self._refresh_plan_if_goals_changed(now)
             await self._story("plan", now)   # PS-212: evening plan heads-up
+            if now >= preconfig and self._mount_hold_until:   # PS-322
+                if now >= self._dawn():
+                    self._set_state("ERROR", "The mount never connected: nothing was "
+                                             "imaged tonight")
+                    return
+                if now < self._mount_hold_until:
+                    return
             if now >= preconfig:
                 self._ledger("pre-config")
                 await self._focuser_guard_preconfig(now)
@@ -5291,6 +5322,10 @@ class Armer:
                 await self._maybe_warn_not_guiding(now)
                 await self._unguided_guard("watch")   # 2026-10-13
                 await self._reconcile_cooler(now)
+                from photonscript.scheduler import mount_link   # PS-322
+                await mount_link.watch(self.config, self, self._mount_lost, now=now)
+                if self.state != "RUNNING":
+                    return
                 from photonscript.scheduler import stuck_loop   # 2026-10-15
                 stuck_loop.armer_tick(self, now)
 

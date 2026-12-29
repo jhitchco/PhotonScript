@@ -916,6 +916,25 @@ Where it shows:
   marks a region "[TPoint empty]" (no sample in any overlapping cell) or
   "[TPoint partial]" (the meridian band straddles both sides).
 
+### Mount connection check: no imaging without a mount (PS-322)
+
+Seven December 2026 nights (12-11 to 14, 18, 19, 25): NINA #1 could not
+connect the mount at pre-config, every slew and center was skipped with
+"Telescope not connected", and both cameras shot all night off target. The
+subs have no RA / DEC in their FITS headers. The alerts stopped nothing.
+
+`scheduler/mount_link.py` now connects the mount through NINA #1 before every
+dispatch. If that fails it restarts TheSky64 once a night (never while the
+safety monitor reads UNSAFE) and tries again. Still no mount: neither NINA is
+loaded, one priority-1 page, and the armer stays ARMED ("Waiting for the
+mount") and retries every 5 min, so a night fixed by hand starts by itself.
+While RUNNING, a mount that reads not connected for 3 min (one reconnect at
+1 min) pauses both rigs and pages; Resume after the fix.
+
+A NINA that cannot be read never holds or stops a night. Run events:
+`mount_link`. `mount_link_mode` = stop (default) | alert (page only) | off.
+The automatic TheSky restart had not run for real when this was written.
+
 ### Shared focuser check: both NINAs on one focuser (PS-326)
 
 2026-12-28: ZWO's ASCOM driver ("ZWO Focuser (1)" / "(2)") picks its

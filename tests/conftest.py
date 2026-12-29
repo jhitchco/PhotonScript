@@ -293,3 +293,12 @@ def _focuser_shared_check_off(monkeypatch):
     ninaAPI; no test should touch the network for it.
     tests/test_scheduler/test_ps326_focuser_shared.py turns it on."""
     monkeypatch.setenv("PS_FOCUSER_SHARED_CHECK", "off")
+
+
+@pytest.fixture(autouse=True)
+def _mount_link_off(monkeypatch):
+    """PS-322: before every dispatch the armer connects the mount through
+    NINA #1 and may restart TheSky; on the scope PC a test would do that to
+    the real ones. tests/test_scheduler/test_ps322_mount_link.py turns it on,
+    with fakes."""
+    monkeypatch.setenv("PS_MOUNT_LINK_MODE", "off")
