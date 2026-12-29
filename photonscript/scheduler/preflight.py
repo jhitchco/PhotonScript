@@ -224,6 +224,19 @@ def save_roots_check(config, nina_paths: dict | None = None) -> dict:
                   "absolute, no ~, outside the checkout")
 
 
+async def _focuser_check(config) -> dict | None:
+    """PS-326: both NINAs on the same focuser = fail (warn in warn mode).
+    None with one rig or the check off; not readable = warn, never a no-go."""
+    from photonscript.scheduler import focuser_shared
+    rec = await focuser_shared.check(config, connect=True)
+    if rec is None:
+        return None
+    status = {"ok": "pass", "block": "fail"}.get(rec["level"], "warn")
+    line = rec["line"][0].upper() + rec["line"][1:]
+    return _check("Separate focusers", status,
+                  line + (f". Fix: {rec['fix']}" if rec["fix"] else ""))
+
+
 async def run_preflight(config, test_push: bool = True) -> dict:
     """Run all checks. Returns {'ran_at', 'summary', 'checks': [...]}.
     test_push=False skips the Pushover test message (PS-170 daily launch)."""
@@ -340,6 +353,10 @@ async def run_preflight(config, test_push: bool = True) -> dict:
                 f"{err or 'unknown error'}. Sequences would image through "
                 "weather. If this is an Alpaca timeout, the AARO safety device "
                 "may be slow/down or NINA's Alpaca client timeout is too short."))
+
+    shared = await _focuser_check(config)   # PS-326
+    if shared:
+        checks.append(shared)
 
     # 4. PHD2 (optional — unguided is the default) --------------------------
     from photonscript.shared.guider import guider_app, label, uses_phd2

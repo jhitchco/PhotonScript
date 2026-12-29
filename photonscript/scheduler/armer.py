@@ -628,7 +628,8 @@ class Armer:
                 "noon_arm": self._noon_arm_status(),
                 "dispatch_gate": self._gate_status(),               # PS-197
                 "companion": self._companion_status(),              # PS-15
-                "tpoint_preflight": self._tpoint_pf_status()}       # 2026-10-16
+                "tpoint_preflight": self._tpoint_pf_status(),       # 2026-10-16
+                "focuser_shared": self._focuser_shared_status()}    # PS-326
 
     def _manual_disarm_status(self) -> dict | None:
         """Tonight's persisted manual disarm (blocks every auto-arm), or None."""
@@ -851,6 +852,7 @@ class Armer:
                 conn = " | safety: " + res.get("rc16", {}).get("safetymonitor", "?")
             except Exception as e:  # noqa: BLE001
                 logger.warning("connect_all at arm failed: %s", e)
+        await self._focuser_shared_at_arm()   # PS-326, after the connects
         # PS-66: which guider NINA has (Direct Guider vs PHD2), for the
         # unguided dither choice and a guided-arm sanity alert.
         await self._check_guider_at_arm()
@@ -2814,6 +2816,47 @@ class Armer:
         except Exception as e:  # noqa: BLE001
             logger.warning("TPoint preflight push failed: %s", e)
 
+    async def _focuser_shared_check(self, phase: str) -> dict | None:
+        """PS-326 (scheduler/focuser_shared.py): are NINA #1 and NINA #2 on
+        the same focuser? Keeps the record for /api/arm and logs a run event
+        unless they are separate. None = off / one rig. Never raises."""
+        try:
+            from photonscript.scheduler import focuser_shared as fsh
+            rec = await fsh.check(self.config, connect=phase != "arm")
+            if rec is None:
+                self.focuser_shared = None
+                return None
+            night = (getattr(self, "plan", None) or {}).get("night_of")
+            self.focuser_shared = {**rec, "phase": phase, "night": night}
+            if rec["verdict"] != "separate":
+                fsh.event(self.config, rec, phase, night)
+            (logger.info if rec["verdict"] == "separate" else logger.warning)(
+                "Focuser check (%s): %s", phase, rec["line"])
+            return rec
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Focuser check (%s) failed: %s", phase, e)
+            return None
+
+    async def _focuser_shared_at_arm(self) -> None:
+        """The arm-time check and its page, hours before dark. Never raises."""
+        rec = await self._focuser_shared_check("arm")
+        try:
+            from photonscript.scheduler import focuser_shared as fsh
+            msg = fsh.push_text(rec)
+            if msg:
+                await notify(self.config, msg, title=fsh.PUSH_TITLE,
+                             priority=1, kind="act")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Focuser check push failed: %s", e)
+
+    def _focuser_shared_status(self) -> dict | None:
+        """PS-326: the last focuser check, this night only."""
+        rec = getattr(self, "focuser_shared", None)
+        if not rec or rec.get("night") != self.plan.get("night_of"):
+            return None
+        return {k: rec.get(k) for k in ("verdict", "level", "enforced", "line",
+                                        "fix", "phase", "at")}
+
     def _tpoint_pf_status(self) -> dict | None:
         """The preflight record for the Arm card (this night only)."""
         pf = getattr(self, "tpoint_pf", None)
@@ -3422,7 +3465,12 @@ class Armer:
         # PS-183: reconcile a dispatched recipe with NINA's state BEFORE the
         # sequence is rebuilt, so one that never started is included again
         await self._check_recipe_before_redispatch()
-        if not self._dispatch():
+        # PS-326: two NINAs on one focuser ruin each other's subs
+        shared = await self._focuser_shared_check("dispatch")
+        if shared and shared["enforced"]:
+            self.detail = (f"Focuser check blocked the night: {shared['line']}; "
+                           f"NINA #1 not loaded. Fix: {shared['fix']}")
+        if (shared and shared["enforced"]) or not self._dispatch():
             await self._send_recipe_alert()   # PS-181
             if fail_state:
                 self._set_state(fail_state)
@@ -3596,6 +3644,13 @@ class Armer:
         if not getattr(cfg, "piggyback_calibrate_on_arm", True):
             return self._record_companion(
                 "skipped", "piggyback_calibrate_on_arm off", reason=reason)
+        # PS-326: also here, for a companion sent again on its own mid-night
+        shared = await self._focuser_shared_check("companion")
+        if shared and shared["enforced"]:
+            await notify(cfg, "Piggyback companion NOT started: "
+                         f"{shared['line']}. Fix: {shared['fix']}.",
+                         title="PhotonScript piggyback", priority=1, kind="act")
+            return self._record_companion("failed", shared["line"], reason=reason)
         path = None
         try:
             from photonscript.shared.rigs import (rig_config, nina_dispatch,

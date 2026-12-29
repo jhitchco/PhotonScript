@@ -285,3 +285,11 @@ def _focuser_guard_off(monkeypatch):
     rig's focuser over ninaAPI; no test should touch the network for it.
     tests/test_scheduler/test_focuser_guard.py turns it on."""
     monkeypatch.setenv("PS_FOCUSER_GUARD_MODE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _focuser_shared_check_off(monkeypatch):
+    """PS-326: preflight, arm and dispatch read both NINAs' focusers over
+    ninaAPI; no test should touch the network for it.
+    tests/test_scheduler/test_ps326_focuser_shared.py turns it on."""
+    monkeypatch.setenv("PS_FOCUSER_SHARED_CHECK", "off")

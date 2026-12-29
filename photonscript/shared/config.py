@@ -285,6 +285,10 @@ class PhotonScriptConfig(BaseSettings):
     # soft: move back to the last good AF position, then AF). off | advise
     # (default) | act; night_pilot_mode advise / off caps it at advise.
     focuser_guard_mode: str = "advise"
+    # PS-326 (scheduler/focuser_shared.py): both NINAs on the SAME focuser
+    # (2026-12-28: ZWO's ASCOM driver goes by USB order). block = failed
+    # preflight, a page at arm and no dispatch | warn = page only | off.
+    focuser_shared_check: str = "block"
     focuser_guard_poll_s: float = 60.0
     focuser_guard_reset_below: float = 1000.0
     focuser_guard_drop_steps: float = 3000.0
