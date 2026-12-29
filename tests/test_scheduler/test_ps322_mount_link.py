@@ -28,6 +28,10 @@ def _on(monkeypatch):
         pytest.fail("a test reached the real TheSky")
     monkeypatch.setattr(ml, "restart_thesky", never)
 
+    async def no_sleep(_s):
+        return None
+    monkeypatch.setattr(ml, "_sleep", no_sleep)
+
 
 def _cfg(tmp_path, **kw):
     return PhotonScriptConfig(_env_file=None, data_dir=tmp_path / "data", **kw)
@@ -134,6 +138,10 @@ def test_connect_reads_the_preflight_helper(tmp_path, monkeypatch, answer, want)
         assert device == "mount" and armer == "me"
         return answer
     monkeypatch.setattr(preflight, "_ensure_connected", fake)
+
+    async def read(_cfg):
+        return answer[0]
+    monkeypatch.setattr(ml, "read_connected", read)
     assert asyncio.run(ml.connect(_cfg(tmp_path), "me")) == want
 
 
@@ -144,6 +152,42 @@ def test_connect_with_nina_down_is_no_verdict(tmp_path, monkeypatch):
         raise ConnectionError("refused")
     monkeypatch.setattr(preflight, "_ensure_connected", down)
     assert asyncio.run(ml.connect(_cfg(tmp_path), None))[0] is None
+
+
+@pytest.mark.parametrize("reads, want", [
+    ([False] * 3 + [True], (True, "")),              # slow, but it lands
+    ([None] * 3 + [True], (True, "")),
+    ([False] * 10 + [True], (True, "")),             # on the last look
+    ([False] * 11, (False, "ReadTimeout: ")),
+    ([None] * 11, (None, "ReadTimeout: "))])
+def test_a_slow_connect_gets_time_to_land(tmp_path, monkeypatch, reads, want):
+    from photonscript.scheduler import preflight
+    left = list(reads)
+
+    async def slow(*_a, **_k):
+        return False, {}, "ReadTimeout: "
+
+    async def read(_cfg):
+        return left.pop(0)
+    monkeypatch.setattr(preflight, "_ensure_connected", slow)
+    monkeypatch.setattr(ml, "read_connected", read)
+    assert asyncio.run(ml.connect(_cfg(tmp_path), None)) == want
+
+
+def test_a_dead_nina_never_restarts_thesky_or_holds(tmp_path, monkeypatch):
+    """The real connect helper on a closed port: it answers (False, {}, err)
+    instead of raising, which read as "no mount" at first."""
+    from photonscript.scheduler import preflight
+
+    async def no_sleep(_s):
+        return None
+    monkeypatch.setattr(preflight, "asyncio", type("A", (), {"sleep": staticmethod(no_sleep)}))
+    cfg = _cfg(tmp_path, nina_base_url="http://127.0.0.1:9/v2/api")
+    w = World([False])
+    rec = asyncio.run(ml.before_dispatch(
+        cfg, _Armer(flight=True), {}, night="2026-12-18", now=NOW, connect_fn=None,
+        restart_fn=w.restart, safe_fn=w.safe, notify=w.notify))
+    assert rec["state"] == "unknown" and w.restarts == 0 and w.pages == []
 
 
 def test_find_exe_is_the_64_bit_one(tmp_path):

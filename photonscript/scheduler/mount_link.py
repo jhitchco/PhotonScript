@@ -43,6 +43,7 @@ RETRY_MIN = 5.0
 PAGE_EVERY_MIN = 60.0
 RECONNECT_S = 60.0
 STOP_S = 180.0
+CONNECT_WAIT_S = 30.0   # good connects took 5 s, at times 22, and 44 after a restart
 CLOSE_WAIT_S = 20.0
 PORT_WAIT_S = 120.0
 SETTLE_S = 5.0
@@ -69,6 +70,11 @@ async def read_connected(cfg) -> bool | None:
     return c if isinstance(c, bool) else None
 
 
+async def _sleep(seconds: float) -> None:
+    """asyncio.sleep, a seam the offline tests replace."""
+    await asyncio.sleep(seconds)
+
+
 async def connect(cfg, armer) -> tuple[bool | None, str]:
     """(connected, error): connect through NINA #1. None = NINA not readable
     or the PS-238 guard kept its hands off, neither of which is a verdict."""
@@ -82,7 +88,16 @@ async def connect(cfg, armer) -> tuple[bool | None, str]:
         return True, ""
     if unpark_guard.is_skip(err):
         return None, str(err)
-    return False, str(err or "not connected")
+    # A slow connect may still land. And _ensure_connected says "not
+    # connected" for a NINA that is down too, which is no verdict on the mount.
+    for _ in range(int(CONNECT_WAIT_S / 3)):
+        if await read_connected(cfg):
+            return True, ""
+        await _sleep(3)
+    up = await read_connected(cfg)
+    if up is None:
+        return None, str(err or "NINA #1 cannot be read")
+    return up, "" if up else str(err or "not connected")
 
 
 # ------------------------------------------------------------------ TheSky
