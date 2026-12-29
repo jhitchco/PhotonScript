@@ -355,6 +355,14 @@ def _agent(tmp_path, monkeypatch, state, rig="piggyback"):
     async def fake_notify(config, msg, **kw):
         sent.append(msg)
     monkeypatch.setattr(agent_mod, "notify", fake_notify)
+
+    # PS-327: never the NINA on this PC; no sequence readable unless a test
+    # patches this again
+    import photonscript.scheduler.sideload as side
+
+    async def no_sequence(base, client=None):
+        return None, "no NINA in tests"
+    monkeypatch.setattr(side, "read_sequence_state", no_sequence)
     return a, sent
 
 

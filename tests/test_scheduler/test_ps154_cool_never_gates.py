@@ -535,6 +535,10 @@ def _patch_nanny(monkeypatch, seq_cool, info):
     monkeypatch.setattr(rigs_mod, "nina_camera_info", _info)
     monkeypatch.setattr(rigs_mod, "nina_cool", _cool)
     monkeypatch.setattr(armer_mod.Armer, "_running_cool_target", _seq)
+
+    async def _not_warming(self, base):     # PS-327
+        return None
+    monkeypatch.setattr(armer_mod.Armer, "_sequence_warming", _not_warming)
     monkeypatch.setattr(armer_mod, "notify", _notify)
     return cools, notes
 
