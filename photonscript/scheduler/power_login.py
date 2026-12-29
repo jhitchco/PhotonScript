@@ -8,7 +8,6 @@ unsaved copies of .env, and saving one drops newer settings.
 """
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -26,6 +25,7 @@ def save_login(path: Path, user: str, password: str) -> tuple[bool, str]:
     back. On a mismatch the old file is put back. (ok, message); the message
     never holds a value."""
     from dotenv import dotenv_values
+    from photonscript.shared.fileops import replace_retry
     if not user or not password:
         return False, "Enter both the user name and the password."
     if any(ord(c) < 32 for c in user + password):
@@ -51,7 +51,7 @@ def save_login(path: Path, user: str, password: str) -> tuple[bool, str]:
         back = dotenv_values(tmp, encoding="utf-8")
         if back.get(USER_KEY) != user or back.get(PASS_KEY) != password:
             return False, "Not saved: .env cannot hold these characters exactly."
-        os.replace(tmp, path)
+        replace_retry(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
     return True, "Saved."
