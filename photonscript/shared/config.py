@@ -362,6 +362,13 @@ class PhotonScriptConfig(BaseSettings):
     com_heal_port: str = "COM3"
     com_heal_task_name: str = "PhotonScript COM heal"
     com_heal_max_per_day: int = 2
+    # PS-325 mount power cycle through the observatory's web power switch
+    # (scheduler/mount_power.py). All three empty = off. Set in the scope PC's
+    # .env (`photonscript power-login` for the last two); never via the
+    # dashboard config editor, and never in the repo.
+    power_switch_url: str = ""
+    power_switch_user: str = Field(default="", repr=False)
+    power_switch_password: str = Field(default="", repr=False)
     # PS-252 mount truth ledger: TheSky's own position / site / clock, the
     # mapping error at every NINA Center, ImagingSystem.ini changes.
     mount_ledger_mode: str = "alert"  # alert | observe | off (reads only)

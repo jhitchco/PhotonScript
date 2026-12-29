@@ -2844,6 +2844,32 @@ the sky could not fill it at the 30 s cap. Now:
 - **Check it**: `GET /api/calibration/sky-flats?night=` (model, stored plans
   and their reports, a preview of tonight's plan).
 
+### Mount power cycle (PS-325, 2026-12-28)
+For a mount controller that hangs: Windows still lists its USB port but
+TheSky stays on "Connecting". System page > "Mount power", or from the
+desktop: `photonscript scope get /api/mount/power` (state, last result),
+`scope get /api/mount/power/check` (logs in, switches nothing) and
+`scope post /api/mount/power -d '{"action":"cycle","confirm":true}' --yes`
+(`"on"` only turns the outlet on). Ask Jeremy before each cycle, and be sure
+nobody is working on the scope. Module: scheduler/mount_power.py.
+- **Login**: three lines in the scope PC's .env, `PS_POWER_SWITCH_URL`,
+  `PS_POWER_SWITCH_USER`, `PS_POWER_SWITCH_PASSWORD`; empty = off. Jeremy runs
+  `photonscript power-login` on the scope PC (a small window; nothing is
+  printed), then restarts PhotonScript. Not in the dashboard's config editor.
+  Don't edit .env in Notepad: Windows 11's Notepad brought back a months-old
+  unsaved copy on 2026-12-28, and saving it would have dropped 34 settings.
+- **Outlet 1 only**, a constant in the code, and only while the switch names
+  it "Telescope". Outlet 8 is the scope PC.
+- **Refused** unless the armer is DISARMED or COMPLETE and no NINA sequence
+  is running. Nothing starts a cycle by itself.
+- **Cycle**: off, 60 s, on. The mount's USB device leaving and coming back is
+  the proof; the switch's own state column can be wrong. After an "off"
+  attempt the outlet is always turned on (6 tries), then one priority page if
+  that fails. If PhotonScript stops while it is off, the next start turns it
+  on (data_dir/mount_power/outlet_off.json; log.jsonl beside it).
+- It never connects, homes or moves the mount. Reconnect in TheSky; if TheSky
+  is still stuck, restart TheSky.
+
 ### Admin API: /api/admin/* (PS-316 / PS-317, 2026-12-20)
 
 One token-checked router for running the scope PC from the desktop

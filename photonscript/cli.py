@@ -4608,6 +4608,15 @@ def remote_run(url: str, token: str, args: list, *, confirm_write: bool = False,
             cl.close()
 
 
+@app.command("power-login")
+def power_login_cmd():
+    """Save the power switch login on the scope PC (PS-325). Opens a small
+    window; the user name and password go straight into this PC's .env and are
+    never printed. Restart PhotonScript afterwards."""
+    from photonscript.scheduler.power_login import main as power_login
+    raise typer.Exit(power_login([]))
+
+
 @app.command("apps")
 def apps_cmd(
     status: bool = typer.Option(False, "--status", help="Which apps answer (the default)"),

@@ -30,6 +30,10 @@ Non-negotiables for Claude sessions (details in HANDBOOK section 7):
   mount_fault_mode=stop pauses both rigs and pages. The fix is by hand:
   Bisque TCS > Utilities > Reboot Normally, reconnect, check, then Resume.
   See it in /api/mount/ledger (thesky.last_slew_error)
+- The mount is on USB but TheSky hangs on "Connecting" (PS-325): its
+  controller needs a power cycle, System page > Mount power or
+  /api/mount/power (HANDBOOK "Mount power cycle"). Ask Jeremy first, each
+  time; outlet 1 only
 - Scope C: space: every image there is ONE hardlinked copy (captures,
   Library, OneDrive), so deleting capture folders frees nothing. Free space
   with the Disk tab's Cleanup rules (PS-308, rejected subs only, Preview

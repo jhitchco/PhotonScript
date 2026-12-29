@@ -320,7 +320,11 @@ OAG test, piggyback fallback; record first calibration + typical RMS here:
 - Mount altitude/meridian limits configured in NINA:
 
 ### 6. Failure recovery  [2 AM runbook]
-- Remote power cycling (smart PDU? which outlets?):
+- Remote power cycling: AARO's web power switch for this pier. Outlets: 1
+  Telescope (the mount), 3 Cooler 1, 4 Cooler 2, 5 Piggyback Flip-Flat, 7 USB
+  Hub, 8 Computer Host (this PC: never switch it off); 2 and 6 unnamed. Its
+  state column can be wrong. Mount only: System page > Mount power (PS-325,
+  HANDBOOK "Mount power cycle")
 - If NINA hangs / Tailscale drops:
 - AARO support contact + hours:
 
