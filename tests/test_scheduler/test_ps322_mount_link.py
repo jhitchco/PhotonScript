@@ -182,6 +182,7 @@ def test_a_dead_nina_never_restarts_thesky_or_holds(tmp_path, monkeypatch):
     async def no_sleep(_s):
         return None
     monkeypatch.setattr(preflight, "asyncio", type("A", (), {"sleep": staticmethod(no_sleep)}))
+    monkeypatch.setattr(ml, "CONNECT_WAIT_S", 3.0)      # a refused read takes 2 s
     cfg = _cfg(tmp_path, nina_base_url="http://127.0.0.1:9/v2/api")
     w = World([False])
     rec = asyncio.run(ml.before_dispatch(
