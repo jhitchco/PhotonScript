@@ -563,6 +563,22 @@ def _ps_commands(config, kind: str, extra: str = "") -> str:
     ])
 
 
+def _cleanup_now(config, now: datetime) -> dict:
+    """PS-330: what the saved Cleanup rules (PS-308) would delete from this
+    scan, and the rejected subs they hold back, by reason."""
+    from photonscript.scheduler import disk_cleanup as dc
+    try:
+        p = dc.plan(config, now)
+    except Exception as e:  # noqa: BLE001 - the Disk tab must still render
+        logger.warning("disk usage: cleanup plan not available: %s", e)
+        return {"ok": False, "files": 0, "bytes": 0, "held_back": []}
+    sizes = p["skipped_bytes"]
+    held = [{"why": w, "files": n, "bytes": sizes.get(w, 0)}
+            for w, n in p["skipped"].items()]
+    return {"ok": True, "files": p["files"], "bytes": p["bytes"],
+            "held_back": sorted(held, key=lambda r: -r["bytes"])}
+
+
 def report(config, pending: Optional[set] = None, capped: bool = False,
            now: Optional[datetime] = None) -> dict:
     """The /api/disk body from the cached scan (no file system walk)."""
@@ -589,6 +605,7 @@ def report(config, pending: Optional[set] = None, capped: bool = False,
         warning += (f" A backup of the desktop mirror is being made at {backup};"
                     " confirm it is complete before deleting anything.")
     reclaim = {
+        "cleanup": _cleanup_now(config, now),
         "rejected": {
             **rej,
             "freeable_bytes": max(0, rej.get("bytes", 0)
@@ -611,9 +628,11 @@ def report(config, pending: Optional[set] = None, capped: bool = False,
                      "were already removed by the archive)"),
         },
     }
-    reclaim["total_bytes"] = (reclaim["rejected"]["freeable_bytes"]
-                              + int(sky.get("bytes") or 0)
-                              + reclaim["old_synced_nights"]["bytes"])
+    # PS-330: only what is safe to delete. Not the rejected subs the rules
+    # hold back, and not the old nights: their lists hold good subs and
+    # Library links, and a Library delete syncs to the desktop.
+    reclaim["total_bytes"] = (reclaim["cleanup"]["bytes"]
+                              + int(sky.get("bytes") or 0))
     age = time.time() - float(s.get("scanned_ts") or 0)
     return {
         "ok": True, **st,

@@ -232,14 +232,17 @@ def plan(config, now: Optional[datetime] = None,
     roots = _capture_roots(config)
     used = du._ledger_files(config) or set()
     cache: dict = {}
-    sel, skipped = [], {}
-
-    def skip(why: str) -> None:
-        skipped[why] = skipped.get(why, 0) + 1
+    sel, skipped, skipped_bytes = [], {}, {}
 
     for f in files.get("inodes") or []:
         if f.get("c") != du.REJECTED:
             continue
+        size = int(f.get("s") or 0)
+
+        def skip(why: str, size: int = size) -> None:
+            skipped[why] = skipped.get(why, 0) + 1
+            skipped_bytes[why] = skipped_bytes.get(why, 0) + size
+
         paths = list(f.get("p") or [])
         night, rig = str(f.get("n") or ""), str(f.get("r") or "rc16")
         if not paths:
@@ -273,7 +276,7 @@ def plan(config, now: Optional[datetime] = None,
         if not s["categories"].get(cat):
             skip(f"{cat} (category off)")
             continue
-        sel.append({"paths": sorted(paths), "bytes": int(f.get("s") or 0),
+        sel.append({"paths": sorted(paths), "bytes": size,
                     "night": night, "rig": rig, "category": cat,
                     "reasons": why, "target": rec.get("target") or ""})
     sel.sort(key=lambda x: (x["night"], x["paths"][0]))
@@ -300,7 +303,7 @@ def plan(config, now: Optional[datetime] = None,
         "by_reason": dict(sorted(by_reason.items(), key=lambda kv: -kv[1])),
         "by_night": sorted(by_night.values(),
                            key=lambda r: (r["night"], r["rig"]), reverse=True),
-        "skipped": skipped, "settings": s, "tonight": tonight,
+        "skipped": skipped, "skipped_bytes": skipped_bytes, "settings": s, "tonight": tonight,
         "min_night_excluded": cutoff, "scanned_at": summary.get("scanned_at"),
         "items": sel,
     }

@@ -120,6 +120,31 @@ def test_plan_takes_only_clearly_bad_capture_only_old_files(world):
     assert sk["linked from the Library or share (would sync to the desktop)"] == 1
     assert sk["tonight or newer than the minimum age"] == 1
     assert p["by_category"]["bad"]["files"] == 2
+    sb = p["skipped_bytes"]
+    assert sb["borderline (category off)"] == 2000 and set(sb) == set(sk)
+    assert sum(sb.values()) == 2000 + 3000 + 6000
+
+
+def test_reclaimable_counts_only_what_the_rules_delete(world):
+    """PS-330: the Disk tab's number is the cleanup plan, not every reject
+    or the old nights with good subs in them."""
+    cfg, f = world
+    rc = du.report(cfg, pending=set(), now=NOW)["reclaimable"]
+    assert rc["rejected"]["freeable_bytes"] == 1000 + 2000 + 3000 + 5000 + 6000
+    assert rc["cleanup"]["bytes"] == rc["total_bytes"] == dc.plan(cfg, NOW)["bytes"]
+    assert [h["bytes"] for h in rc["cleanup"]["held_back"]] == [6000, 3000, 2000]
+    cfg.disk_clean_borderline = True
+    assert du.report(cfg, pending=set(), now=NOW)["reclaimable"]["total_bytes"] == 8000
+
+
+def test_report_survives_a_failing_cleanup_plan(world, monkeypatch):
+    cfg, f = world
+
+    def boom(*a, **k):
+        raise ValueError("bad log")
+    monkeypatch.setattr(dc, "plan", boom)
+    rc = du.report(cfg, pending=set(), now=NOW)["reclaimable"]
+    assert rc["cleanup"]["ok"] is False and rc["total_bytes"] == 0
 
 
 def test_borderline_and_min_age_settings(world):

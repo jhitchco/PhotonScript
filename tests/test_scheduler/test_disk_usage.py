@@ -138,7 +138,11 @@ def test_report_sync_candidates_and_paths(world):
     assert rc["old_synced_nights"]["bytes"] == 3300
     assert rc["rejected"]["freeable_bytes"] == 2500
     assert rc["thesky_old"]["bytes"] == 600
-    assert rc["total_bytes"] == 3300 + 2500 + 600
+    # PS-330: b is linked from the Library and d has no record, so the
+    # Cleanup rules keep both; the old night is never counted
+    assert rc["cleanup"]["ok"] and rc["cleanup"]["bytes"] == 0
+    assert sum(h["bytes"] for h in rc["cleanup"]["held_back"]) == 2500
+    assert rc["total_bytes"] == 600
     assert "-WhatIf" in rc["rejected"]["command"]
     assert "receive-only" in rep["warning"] and "RawArchive" in rep["warning"]
     # a pending Library file means the desktop does not have the night yet
@@ -239,6 +243,8 @@ def test_disk_page_and_pill(client):
     r = client.get("/disk")
     assert r.status_code == 200
     assert 'id="nightTable"' in r.text and "/api/disk" in r.text
+    assert "safe to delete now" in r.text and 'id="heldNote"' in r.text
+    assert "reclaimable (estimate)" not in r.text
     assert 'href="/disk"' not in r.text                      # its own pill hidden
     for path in ("/runs", "/calibration", "/mosaic"):
         assert 'href="/disk" class="nav-pill"' in client.get(path).text, path
