@@ -3043,6 +3043,10 @@ and integration.
   each run is logged in `<data_dir>/disk_cleanup_log.jsonl`. Before each
   auto-arm, a drive under `disk_free_floor_gb` (25) pushes one alert per
   night; with `disk_clean_auto` on it applies the saved rules first.
+  The tab's "safe to delete now" number is that same plan plus old TheSky
+  autosave files (PS-330); rejected subs the rules keep are listed under it
+  with the reason. Until 2026-12-30 it also counted those and every old
+  night on the desktop (232 GB shown, 35 GB safe).
   Offloading nights the desktop already has is a separate ticket.
 
 ## 6. PixInsight integration pipeline (desktop)
